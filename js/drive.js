@@ -1,0 +1,192 @@
+// Zugriff auf die Google-Drive-API (nur lesen + versteckter App-Ordner für Favoriten).
+import { getToken, invalidate } from './auth.js';
+
+const API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const FOLDER = 'application/vnd.google-apps.folder';
+
+export class AuthError extends Error {}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function req(url, opts = {}, tries = 5) {
+  for (let i = 0; ; i++) {
+    const t = getToken();
+    if (!t) throw new AuthError('Nicht angemeldet');
+    const r = await fetch(url, {
+      ...opts,
+      headers: { ...(opts.headers || {}), Authorization: `Bearer ${t}` },
+    });
+    if (r.status === 401) { invalidate(); throw new AuthError('Anmeldung abgelaufen'); }
+    if ((r.status === 429 || r.status === 403 || r.status >= 500) && i < tries) {
+      // 403 kann bei Drive "rate limit exceeded" bedeuten
+      if (r.status === 403) {
+        const body = await r.clone().json().catch(() => null);
+        const reason = body?.error?.errors?.[0]?.reason || '';
+        if (!/rate|limit/i.test(reason)) return r;
+      }
+      await sleep(400 * 2 ** i + Math.random() * 300);
+      continue;
+    }
+    return r;
+  }
+}
+
+async function json(url, opts) {
+  const r = await req(url, opts);
+  if (!r.ok) throw new Error(`Drive ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+
+function qs(o) {
+  return new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined)).toString();
+}
+
+const ALL = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true' };
+
+// --- Ordnerauswahl -------------------------------------------------------
+export async function listSubfolders(parentId) {
+  const out = [];
+  let pageToken;
+  do {
+    const d = await json(`${API}/files?${qs({
+      ...ALL,
+      q: `'${parentId}' in parents and mimeType = '${FOLDER}' and trashed = false`,
+      fields: 'nextPageToken, files(id,name)',
+      orderBy: 'name',
+      pageSize: 1000,
+      pageToken,
+    })}`);
+    out.push(...d.files);
+    pageToken = d.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+
+export async function getFolder(id) {
+  return json(`${API}/files/${id}?${qs({ supportsAllDrives: 'true', fields: 'id,name,mimeType' })}`);
+}
+
+// --- Verzeichnis einlesen ------------------------------------------------
+const FILE_FIELDS =
+  'id,name,mimeType,parents,createdTime,thumbnailLink,imageMediaMetadata(width,height,rotation,time)';
+
+function exifTime(s) {
+  // "2019:07:14 18:22:05"
+  const m = /^(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d):(\d\d)/.exec(s || '');
+  if (!m) return NaN;
+  const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  return m[1] > '1970' ? t : NaN;
+}
+
+export function toFile(f) {
+  const md = f.imageMediaMetadata || {};
+  let w = md.width || 0, h = md.height || 0;
+  if (md.rotation === 1 || md.rotation === 3) [w, h] = [h, w];
+  let t = exifTime(md.time);
+  if (Number.isNaN(t)) t = Date.parse(f.createdTime) || 0;
+  return { id: f.id, n: f.name, p: f.parents?.[0], t, w, h, th: f.thumbnailLink || '' };
+}
+
+// Liest den Ordner rootId mit allen Unterordnern ein (Ebene für Ebene,
+// mehrere Ordner pro Anfrage). onBatch wird laufend mit neuen Daten aufgerufen.
+export async function indexTree(rootId, onBatch) {
+  const folders = [];
+  const files = [];
+  let level = [rootId];
+  const CHUNK = 40;
+  const PARALLEL = 4;
+
+  while (level.length) {
+    const next = [];
+    const chunks = [];
+    for (let i = 0; i < level.length; i += CHUNK) chunks.push(level.slice(i, i + CHUNK));
+
+    let ci = 0;
+    const worker = async () => {
+      while (ci < chunks.length) {
+        const ids = chunks[ci++];
+        let pageToken;
+        do {
+          const d = await json(`${API}/files?${qs({
+            ...ALL,
+            q: `(${ids.map((id) => `'${id}' in parents`).join(' or ')}) and trashed = false and (mimeType = '${FOLDER}' or mimeType contains 'image/')`,
+            fields: `nextPageToken, files(${FILE_FIELDS})`,
+            pageSize: 1000,
+            pageToken,
+          })}`);
+          const nf = [], nfi = [];
+          for (const f of d.files) {
+            if (f.mimeType === FOLDER) {
+              const fo = { id: f.id, n: f.name, p: f.parents?.[0] };
+              nf.push(fo);
+              next.push(f.id);
+            } else {
+              nfi.push(toFile(f));
+            }
+          }
+          folders.push(...nf);
+          files.push(...nfi);
+          onBatch?.({ folders: nf, files: nfi, totalFolders: folders.length, totalFiles: files.length });
+          pageToken = d.nextPageToken;
+        } while (pageToken);
+      }
+    };
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    level = next;
+  }
+  return { folders, files };
+}
+
+// Frischer Vorschaulink für eine Datei (die Links laufen nach einigen Stunden ab)
+export async function freshThumb(id) {
+  const d = await json(`${API}/files/${id}?${qs({ supportsAllDrives: 'true', fields: 'thumbnailLink' })}`);
+  return d.thumbnailLink || '';
+}
+
+// Originaldatei als Blob
+export async function download(id) {
+  const r = await req(`${API}/files/${id}?alt=media&supportsAllDrives=true`);
+  if (!r.ok) throw new Error(`Download fehlgeschlagen (${r.status})`);
+  return r.blob();
+}
+
+// --- Favoriten im versteckten App-Ordner ---------------------------------
+const FAV_NAME = 'favoriten.json';
+let favFileId = null;
+
+export async function loadFavs() {
+  const d = await json(`${API}/files?${qs({
+    spaces: 'appDataFolder',
+    q: `name = '${FAV_NAME}'`,
+    fields: 'files(id)',
+  })}`);
+  if (!d.files.length) return null;
+  favFileId = d.files[0].id;
+  const r = await req(`${API}/files/${favFileId}?alt=media`);
+  if (!r.ok) return null;
+  return r.json().catch(() => null);
+}
+
+export async function saveFavs(data) {
+  const body = JSON.stringify(data);
+  if (favFileId) {
+    await json(`${UPLOAD}/files/${favFileId}?uploadType=media`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    return;
+  }
+  const boundary = 'ba' + Math.random().toString(36).slice(2);
+  const meta = JSON.stringify({ name: FAV_NAME, parents: ['appDataFolder'] });
+  const multipart =
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n` +
+    `--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+  const d = await json(`${UPLOAD}/files?uploadType=multipart&fields=id`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: multipart,
+  });
+  favFileId = d.id;
+}

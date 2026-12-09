@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Bildarchiv</title>
+<meta name="theme-color" content="#0f1012">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body data-tab="zeit">
+
+<header id="top">
+  <a class="logo" href="#/zeit">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="4" width="21" height="17" rx="2.5" class="b"/><rect x="3" y="9" width="21" height="17" rx="2.5" class="f"/><path d="M5.5 23.5l5.5-6 4 4 3-3 4 5" class="m"/><circle cx="17.5" cy="14" r="1.8" class="s"/></svg>
+    <span>Bildarchiv</span>
+  </a>
+  <nav id="tabs">
+    <a href="#/zeit" data-tab="zeit">Zeitleiste</a>
+    <a href="#/ordner" data-tab="ordner">Ordner</a>
+    <a href="#/favoriten" data-tab="favoriten">Favoriten</a>
+  </nav>
+  <div class="tools">
+    <button class="ib" id="blogin" data-tip="Anmelden"><svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/></svg></button>
+    <button class="ib" id="bsearch" data-tip="Suche (F)"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg></button>
+    <button class="ib" id="brefresh" data-tip="Neu einlesen"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></svg></button>
+    <button class="ib" id="bfolder" data-tip="Ordner wechseln"><svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></button>
+    <button class="ib" id="blogout" data-tip="Abmelden und Daten löschen"><svg viewBox="0 0 24 24"><path d="M14 17l5-5-5-5M19 12H8M10 20H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg></button>
+  </div>
+  <div id="prog"></div>
+</header>
+
+<div id="subbar">
+  <div id="subitems"></div>
+  <span id="count"></span>
+</div>
+
+<main id="main">
+  <aside id="sidebar"></aside>
+  <button id="sideopen" aria-label="Seitenleiste">›</button>
+  <div id="scroller"><div id="empty" hidden>Keine Bilder</div></div>
+  <div id="scrubber"><div id="scrubpos"></div><div id="bubble"></div></div>
+</main>
+
+<div id="viewer" hidden></div>
+
+<div id="search" hidden>
+  <div class="spanel">
+    <div class="shead">
+      <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>
+      <input id="q" type="search" placeholder="Ordner oder Bild suchen" autocomplete="off" spellcheck="false">
+      <button class="ib" id="sclose" data-tip="Schließen (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="sres"><div id="snone" hidden>Nichts gefunden</div></div>
+  </div>
+</div>
+
+<div id="chooser" hidden>
+  <div class="cpanel">
+    <div class="chead">
+      <button class="ib" id="chback" data-tip="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span id="chtitle"></span>
+      <button class="ib" id="chclose" data-tip="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="chlist"></div>
+    <div class="cfoot">
+      <input id="chlink" placeholder="oder Ordner-Link einfügen" spellcheck="false">
+      <button id="chuse">Diesen Ordner verwenden</button>
+    </div>
+  </div>
+</div>
+
+<div id="login" hidden>
+  <div class="lbox">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="4" width="21" height="17" rx="2.5" class="b"/><rect x="3" y="9" width="21" height="17" rx="2.5" class="f"/><path d="M5.5 23.5l5.5-6 4 4 3-3 4 5" class="m"/><circle cx="17.5" cy="14" r="1.8" class="s"/></svg>
+    <h1>Bildarchiv</h1>
+    <button id="loginbtn">Mit Google anmelden</button>
+    <div id="loginerr"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
