@@ -112,7 +112,7 @@ const grid = new Grid(scroller, {
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
-  onFolder: (fo) => go(`#/ordner/${fo.id}`),
+  onFolder: (fo) => openFolder(fo.id),
   onError: thumbError,
   onArFix: () => markDirty(),
   onScroll: () => { updateSubActive(); updateScrubPos(); },
@@ -123,10 +123,42 @@ const viewer = new Viewer($('#viewer'), {
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   folderPath: (it) => folderPath(it.p),
-  onFolder: (it) => go(`#/ordner/${it.p}`),
+  onFolder: (it) => { closeViewerNow(); openFolder(it.p, history.state?.v); },
   download,
   onBigError: bigError,
 });
+
+// ---- Verlauf: Zurück-Geste/-Taste
+// Ordner werden so in den Verlauf gelegt, dass „Zurück“ immer in den übergeordneten Ordner führt.
+function openFolder(id, replace = false) {
+  const target = S.folders.get(id);
+  if (!target) return;
+  const chain = [];
+  for (let f = target; f; f = f.p ? S.folders.get(f.p) : null) chain.unshift(f.id);
+  const cur = S.tab === 'ordner' && !replace ? S.folderId : null;
+  let i = 0;
+  if (cur && chain.includes(cur)) i = chain.indexOf(cur) + 1;
+  if (i >= chain.length) return;
+  const first = i;
+  for (; i < chain.length; i++) {
+    const st = { f: chain[i], pp: i > 0 && (i > first || !!cur) };
+    if (replace && i === first) history.replaceState(st, '', `#/ordner/${chain[i]}`);
+    else history.pushState(st, '', `#/ordner/${chain[i]}`);
+  }
+  route();
+}
+
+function folderUp() {
+  const f = S.folders.get(S.folderId);
+  if (!f?.p || !S.folders.has(f.p)) return;
+  if (history.state?.pp) history.back();
+  else { history.replaceState({ f: f.p }, '', `#/ordner/${f.p}`); route(); }
+}
+
+function openTab(t) {
+  if (t === 'ordner') openFolder(S.lastFolder || S.rootId);
+  else go(`#/${t}`);
+}
 
 function go(hash) {
   if (location.hash === hash) route();
@@ -147,6 +179,7 @@ function route() {
     S.tab = 'zeit';
     S.folderId = '';
   }
+  if (S.tab === 'ordner') S.lastFolder = S.folderId;
   render();
   const k = S.tab + ':' + S.folderId;
   scroller.scrollTop = S.scroll[k] || 0;
@@ -286,7 +319,7 @@ function renderSidebar() {
       col.onclick = (e) => { e.stopPropagation(); setSide(false); };
       r.appendChild(col);
     }
-    r.onclick = () => go(`#/ordner/${fo.id}`);
+    r.onclick = () => openFolder(fo.id);
     sb.appendChild(r);
   });
   sb.querySelector('.tr.on')?.scrollIntoView({ block: 'nearest' });
@@ -309,15 +342,16 @@ function renderScrubber() {
   if (!on) return;
   requestAnimationFrame(() => {
     scrubH = scrub.clientHeight;
-    const H = scrubH - 20;
+    const PADS = scrubPad();
+    const H = scrubH - 2 * PADS;
     const max = Math.max(1, grid.total - scroller.clientHeight);
     let lastY = -99, lastYear = null;
     for (const h of grid.headers) {
       const y = +h.key.slice(0, 4);
       if (y === lastYear) continue;
       lastYear = y;
-      const py = 10 + Math.min(1, h.y / max) * H;
-      if (py - lastY < 18) continue;
+      const py = PADS + Math.min(1, h.y / max) * H;
+      if (py - lastY < (S.mobile ? 24 : 18)) continue;
       lastY = py;
       const m = document.createElement('div');
       m.className = 'ym';
@@ -330,37 +364,75 @@ function renderScrubber() {
 }
 
 let scrubH = 0;
+// Auf dem Handy braucht der Griff oben und unten Platz, damit er nicht abgeschnitten wird
+const scrubPad = () => (S.mobile ? 32 : 10);
 function updateScrubPos() {
   if (!S.scrubOn) return;
   const max = Math.max(1, grid.total - grid.vh);
-  const H = scrubH - 20;
-  $('#scrubpos').style.transform = `translateY(${10 + ((grid.st ?? 0) / max) * H}px)`;
+  const P = scrubPad();
+  const H = scrubH - 2 * P;
+  $('#scrubpos').style.transform = `translateY(${P + Math.min(1, (grid.st ?? 0) / max) * H}px)`;
 }
 
 {
-  let drag = false;
+  let drag = false, grab = 0, lastLabel = '', lastYear = null, hideT = 0;
   const bubble = $('#bubble');
+  const handle = $('#scrubpos');
   const move = (e) => {
     const r = scrub.getBoundingClientRect();
-    const frac = Math.min(1, Math.max(0, (e.clientY - r.top - 10) / (r.height - 20)));
-    scroller.scrollTop = frac * (grid.total - scroller.clientHeight);
+    const P = scrubPad();
+    const H = r.height - 2 * P;
+    const frac = Math.min(1, Math.max(0, (e.clientY - r.top - grab - P) / H));
+    scroller.scrollTop = frac * (grid.total - grid.vh);
+    grid.fast = true; // während des Ziehens keine Bilder anfordern
     grid.render();
+    updateScrubPos();
     const k = grid.currentKey();
     const m = S.months.find((x) => x.key === k) || grid.sections.find((x) => x.key === k);
-    bubble.textContent = m?.label || '';
-    bubble.style.top = e.clientY - r.top + 'px';
+    const label = m?.label || '';
+    if (label !== lastLabel) {
+      lastLabel = label;
+      bubble.textContent = label;
+      const y = k ? k.slice(0, 4) : null;
+      if (S.mobile && lastYear && y !== lastYear) navigator.vibrate?.(6);
+      lastYear = y;
+    }
+    bubble.style.transform = `translateY(${P + frac * H}px) translateY(-50%)`;
   };
   scrub.addEventListener('pointerdown', (e) => {
+    // Auf dem Handy nur am Griff ziehen, damit Tippen auf Bilder am Rand nicht springt
+    if (S.mobile && !e.target.closest('#scrubpos')) return;
+    e.preventDefault();
     drag = true;
-    scrub.setPointerCapture(e.pointerId);
+    lastYear = null;
+    e.target.setPointerCapture(e.pointerId);
+    const hr = handle.getBoundingClientRect();
+    grab = S.mobile ? e.clientY - (hr.top + hr.height / 2) : 0;
     scrub.classList.add('drag');
     move(e);
   });
   scrub.addEventListener('pointermove', (e) => drag && move(e));
-  const end = () => { drag = false; scrub.classList.remove('drag'); };
+  const end = () => {
+    if (!drag) return;
+    drag = false;
+    scrub.classList.remove('drag');
+    grid.fast = false;
+    grid.render();
+    showHandle();
+  };
   scrub.addEventListener('pointerup', end);
   scrub.addEventListener('pointercancel', end);
+  scrub.addEventListener('lostpointercapture', end);
   scrub.addEventListener('wheel', (e) => { scroller.scrollTop += e.deltaY; e.preventDefault(); }, { passive: false });
+
+  // Griff erscheint beim Scrollen und verschwindet nach kurzer Ruhe
+  var showHandle = () => {
+    if (!S.mobile) return;
+    document.body.classList.add('scrolling');
+    clearTimeout(hideT);
+    hideT = setTimeout(() => { if (!drag) document.body.classList.remove('scrolling'); }, 1800);
+  };
+  scroller.addEventListener('scroll', showHandle, { passive: true });
   new ResizeObserver(() => renderScrubber()).observe(scrub);
 }
 
@@ -376,17 +448,22 @@ const sgrid = new Grid($('#sres'), {
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
-  onFolder: (fo) => { closeSearch(); go(`#/ordner/${fo.id}`); },
+  onFolder: (fo) => { closeSearchNow(); openFolder(fo.id, !!history.state?.s); },
   onError: thumbError,
 });
 
 function openSearch() {
+  if (!history.state?.s) history.pushState({ ...(history.state || {}), s: 1 }, '', location.href);
   searchEl.hidden = false;
   searchInput.select();
   searchInput.focus();
   doSearch();
 }
-function closeSearch() { searchEl.hidden = true; searchInput.blur(); }
+function closeSearchNow() { searchEl.hidden = true; searchInput.blur(); }
+function closeSearch() {
+  if (searchEl.hidden) return;
+  if (history.state?.s) history.back(); else closeSearchNow();
+}
 
 let sT = 0;
 searchInput.addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(doSearch, S.mobile ? 220 : 120); });
@@ -712,7 +789,7 @@ document.addEventListener('keydown', (e) => {
   const tabs = ['zeit', 'ordner', 'favoriten'];
   if ((e.ctrlKey || e.metaKey) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     const i = tabs.indexOf(S.tab) + (e.key === 'ArrowRight' ? 1 : -1);
-    if (tabs[i]) go(tabs[i] === 'ordner' ? `#/ordner/${S.lastFolder || S.rootId}` : `#/${tabs[i]}`);
+    if (tabs[i]) openTab(tabs[i]);
     e.preventDefault();
     return;
   }
@@ -730,14 +807,13 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && S.tab === 'ordner' && !document.body.classList.contains('sidecol')) {
     const rows = [...document.querySelectorAll('#sidebar .tr')];
     const i = rows.findIndex((r) => r.classList.contains('on')) + (e.key === 'ArrowDown' ? 1 : -1);
-    if (rows[i]) go(`#/ordner/${rows[i].dataset.id}`);
+    if (rows[i]) openFolder(rows[i].dataset.id, true);
     e.preventDefault();
     return;
   }
   if (e.key === 'Escape') {
     if (S.tab === 'ordner') {
-      const f = S.folders.get(S.folderId);
-      if (f?.p && S.folders.has(f.p)) go(`#/ordner/${f.p}`);
+      folderUp();
     } else history.back();
     return;
   }
@@ -752,7 +828,7 @@ document.querySelectorAll('#tabs a').forEach((a) => {
   a.onclick = (e) => {
     e.preventDefault();
     const t = a.dataset.tab;
-    go(t === 'ordner' ? `#/ordner/${S.lastFolder || S.rootId}` : `#/${t}`);
+    openTab(t);
   };
 });
 $('#bsearch').onclick = openSearch;
@@ -763,8 +839,7 @@ $('#blogin').onclick = doLogin;
 $('#loginbtn').onclick = doLogin;
 $('#sclose').onclick = closeSearch;
 $('#up').onclick = () => {
-  const f = S.folders.get(S.folderId);
-  if (f?.p && S.folders.has(f.p)) go(`#/ordner/${f.p}`);
+  folderUp();
 };
 $('#bmenu').onclick = (e) => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
 document.addEventListener('click', () => { $('#menu').hidden = true; });
@@ -795,6 +870,23 @@ $('#menu').onclick = (e) => {
   scroller.addEventListener('touchend', () => { d0 = 0; }, { passive: true });
 }
 var pinchT = 0;
+// Großansicht im Verlauf: Zurück schließt sie
+const closeViewerNow = viewer.close.bind(viewer);
+const openViewer = viewer.open.bind(viewer);
+viewer.open = (list, i) => {
+  history.pushState({ ...(history.state || {}), v: 1 }, '', location.href);
+  openViewer(list, i);
+};
+viewer.close = () => {
+  if (!viewer.isOpen) return;
+  if (history.state?.v) history.back(); else closeViewerNow();
+};
+window.addEventListener('popstate', () => {
+  const st = history.state || {};
+  if (viewer.isOpen && !st.v) closeViewerNow();
+  if (!searchEl.hidden && !st.s) closeSearchNow();
+});
+
 window.addEventListener('hashchange', () => {
   route();
   if (S.tab === 'ordner') S.lastFolder = S.folderId;

@@ -42,9 +42,7 @@ export class Viewer {
     root.querySelector('.vdl').onclick = () => this.o.download(this.cur());
     root.querySelector('.vp').onclick = (e) => {
       e.preventDefault();
-      const it = this.cur();
-      this.close();
-      this.o.onFolder(it);
+      this.o.onFolder(this.cur());
     };
 
     this.gestures();

@@ -153,8 +153,9 @@ body.scrub #scrubber { display: block; }
 .ym { position: absolute; right: 10px; transform: translateY(-50%); font-size: 10.5px; color: var(--dim); pointer-events: none; }
 #scrubber::before { content: ""; position: absolute; right: 4px; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
 #scrubpos { position: absolute; top: 0; right: 1px; width: 7px; height: 3px; margin-top: -1px; background: var(--acc); border-radius: 2px; pointer-events: none; }
+#scrubpos svg { display: none; }
 #bubble {
-  display: none; position: absolute; right: calc(100% + 6px); transform: translateY(-50%);
+  display: none; position: absolute; top: 0; right: calc(100% + 6px);
   background: var(--acc); color: #1a1408; font-weight: 600; font-size: 12.5px; padding: 4px 10px; border-radius: 14px; white-space: nowrap; pointer-events: none;
 }
 #scrubber.drag #bubble { display: block; }
@@ -280,8 +281,24 @@ body.scrub #scrubber { display: block; }
   .fc .fi { border-radius: 5px; }
   .fc .fn { padding: 4px 2px 0; }
   .fc .a { font-size: 13.5px; }
-  .ym { right: 6px; font-size: 9.5px; }
-  #bubble { font-size: 14px; padding: 6px 12px; }
+  /* Zeitleiste: liegt über dem Raster, Griff erscheint beim Scrollen */
+  #scrubber { position: absolute; right: 0; top: 0; bottom: 0; width: 96px; pointer-events: none; z-index: 6; }
+  #scrubber::before { display: none; }
+  .ym {
+    right: 46px; font-size: 11.5px; color: var(--text); background: rgba(24,25,28,.9);
+    padding: 2px 7px; border-radius: 10px; opacity: 0; transition: opacity .15s;
+  }
+  #scrubber.drag .ym { opacity: 1; color: var(--text); }
+  #scrubpos {
+    right: 0; width: 40px; height: 56px; margin-top: -28px; border-radius: 28px 0 0 28px;
+    background: #2e2f35; box-shadow: 0 2px 10px rgba(0,0,0,.5); display: grid; place-items: center;
+    opacity: 0; transition: opacity .25s; touch-action: none;
+  }
+  #scrubpos svg { display: block; width: 20px; height: 20px; margin-left: 4px; fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  body.scrolling #scrubpos, #scrubber.drag #scrubpos { opacity: 1; pointer-events: auto; }
+  #scrubber.drag #scrubpos { background: var(--acc); }
+  #scrubber.drag #scrubpos svg { stroke: #1a1408; }
+  #bubble { right: 98px; font-size: 15px; padding: 7px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
 
   /* Großansicht */
   .vbar { padding: calc(10px + env(safe-area-inset-top)) 4px 30px 14px; gap: 8px; }
