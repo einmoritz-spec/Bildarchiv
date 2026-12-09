@@ -25,12 +25,23 @@ const S = {
   tab: 'zeit',
   folderId: '',
   sort: localStorage.getItem('ba_sort') || 'datum',
-  rowH: +localStorage.getItem('ba_rowH') || 230,
+  mobile: matchMedia('(max-width: 760px)').matches,
   expanded: new Set(),
   indexing: false,
   indexedAt: 0,
   scroll: {},
 };
+
+const mq = matchMedia('(max-width: 760px)');
+const rowKey = () => (S.mobile ? 'ba_rowH_m' : 'ba_rowH');
+S.rowH = +localStorage.getItem(rowKey()) || (S.mobile ? 118 : 230);
+mq.addEventListener('change', () => {
+  S.mobile = mq.matches;
+  S.rowH = +localStorage.getItem(rowKey()) || (S.mobile ? 118 : 230);
+  renderSub();
+  grid.relayout();
+  renderScrubber();
+});
 
 // ---------------------------------------------------------------- Vorschaubilder
 function thumbUrl(it, size) {
@@ -95,6 +106,9 @@ const scroller = $('#scroller');
 const grid = new Grid(scroller, {
   thumbUrl,
   rowH: () => S.rowH,
+  pad: () => (S.mobile ? 3 : 16),
+  gap: () => (S.mobile ? 2 : 4),
+  folderMin: () => (S.mobile ? 140 : 190),
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
@@ -170,8 +184,12 @@ function sections() {
 
 // ---- Unterleiste
 function renderSub() {
+  lastSubKey = null;
   const sub = $('#subitems');
   sub.innerHTML = '';
+  const cur = S.folders.get(S.folderId);
+  $('#here').textContent = S.tab === 'ordner' && cur ? cur.n : '';
+  $('#up').style.visibility = cur?.p && S.folders.has(cur.p) ? '' : 'hidden';
   if (S.tab === 'zeit') {
     for (const y of S.years) {
       const a = document.createElement('a');
@@ -215,9 +233,12 @@ function setSort(k) {
   scroller.scrollTop = 0;
 }
 
+let lastSubKey = null;
 function updateSubActive() {
   if (S.tab !== 'zeit') return;
   const k = grid.currentKey();
+  if (k === lastSubKey) return;
+  lastSubKey = k;
   const y = k ? +k.slice(0, 4) : null;
   document.querySelectorAll('#subitems a').forEach((a) => a.classList.toggle('on', +a.dataset.y === y));
 }
@@ -284,9 +305,11 @@ function renderScrubber() {
   scrub.querySelectorAll('.ym').forEach((n) => n.remove());
   const on = S.tab !== 'ordner' && grid.headers.length > 0;
   document.body.classList.toggle('scrub', on);
+  S.scrubOn = on;
   if (!on) return;
   requestAnimationFrame(() => {
-    const H = scrub.clientHeight - 20;
+    scrubH = scrub.clientHeight;
+    const H = scrubH - 20;
     const max = Math.max(1, grid.total - scroller.clientHeight);
     let lastY = -99, lastYear = null;
     for (const h of grid.headers) {
@@ -306,11 +329,12 @@ function renderScrubber() {
   });
 }
 
+let scrubH = 0;
 function updateScrubPos() {
-  if (!document.body.classList.contains('scrub')) return;
-  const max = Math.max(1, grid.total - scroller.clientHeight);
-  const H = scrub.clientHeight - 20;
-  $('#scrubpos').style.top = 10 + (scroller.scrollTop / max) * H + 'px';
+  if (!S.scrubOn) return;
+  const max = Math.max(1, grid.total - grid.vh);
+  const H = scrubH - 20;
+  $('#scrubpos').style.transform = `translateY(${10 + ((grid.st ?? 0) / max) * H}px)`;
 }
 
 {
@@ -345,8 +369,10 @@ const searchEl = $('#search');
 const searchInput = $('#q');
 const sgrid = new Grid($('#sres'), {
   thumbUrl,
-  rowH: () => 170,
-  folderMin: 135,
+  rowH: () => (S.mobile ? 100 : 170),
+  pad: () => (S.mobile ? 3 : 16),
+  gap: () => (S.mobile ? 2 : 4),
+  folderMin: () => (S.mobile ? 120 : 135),
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
@@ -363,7 +389,7 @@ function openSearch() {
 function closeSearch() { searchEl.hidden = true; searchInput.blur(); }
 
 let sT = 0;
-searchInput.addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(doSearch, 120); });
+searchInput.addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(doSearch, S.mobile ? 220 : 120); });
 searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.stopPropagation(); closeSearch(); }
   if (e.key === 'Enter' && sgrid.items.length) viewer.open(sgrid.items, 0);
@@ -512,7 +538,8 @@ function saveIndex() {
   const folders = [];
   for (const f of S.folders.values()) if (f.id !== S.rootId) folders.push({ id: f.id, n: f.n, p: f.p });
   const files = S.files.map(({ id, n, p, t, w, h, th }) => ({ id, n, p, t, w, h, th }));
-  return store.set('index', { rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, folders, files }).catch(() => {});
+  // als Text speichern: lädt auf alten Handys deutlich schneller als viele Einzelobjekte
+  return store.set('index', JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, folders, files })).catch(() => {});
 }
 
 // ---------------------------------------------------------------- Einlesen
@@ -634,7 +661,8 @@ async function afterLogin() {
   }
   started = true;
   if (!S.rootId) { chooseFolder(); return; }
-  const cached = await store.get('index').catch(() => null);
+  let cached = await store.get('index').catch(() => null);
+  if (typeof cached === 'string') { try { cached = JSON.parse(cached); } catch { cached = null; } }
   if (cached && cached.rootId === S.rootId && cached.files?.length) {
     S.indexedAt = cached.at || 0;
     apply(cached);
@@ -668,8 +696,8 @@ function toast(t) {
 }
 
 function setRowH(d) {
-  S.rowH = Math.min(420, Math.max(110, S.rowH + d));
-  localStorage.setItem('ba_rowH', S.rowH);
+  S.rowH = Math.min(420, Math.max(70, S.rowH + d));
+  localStorage.setItem(rowKey(), S.rowH);
   grid.relayout();
   renderScrubber();
 }
@@ -734,6 +762,39 @@ $('#blogout').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : l
 $('#blogin').onclick = doLogin;
 $('#loginbtn').onclick = doLogin;
 $('#sclose').onclick = closeSearch;
+$('#up').onclick = () => {
+  const f = S.folders.get(S.folderId);
+  if (f?.p && S.folders.has(f.p)) go(`#/ordner/${f.p}`);
+};
+$('#bmenu').onclick = (e) => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
+document.addEventListener('click', () => { $('#menu').hidden = true; });
+$('#menu').onclick = (e) => {
+  const a = e.target.closest('[data-act]')?.dataset.act;
+  $('#menu').hidden = true;
+  if (a === 'refresh') $('#brefresh').click();
+  if (a === 'folder') $('#bfolder').click();
+  if (a === 'logout') $('#blogout').click();
+};
+// Zwei Finger auseinander/zusammen im Raster: Bilder größer/kleiner
+{
+  let d0 = 0, h0 = 0;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  scroller.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) { d0 = dist(e.touches); h0 = S.rowH; }
+  }, { passive: true });
+  scroller.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();
+    const h = Math.round(Math.min(320, Math.max(70, h0 * dist(e.touches) / d0)) / 10) * 10;
+    if (h !== S.rowH) {
+      S.rowH = h;
+      clearTimeout(pinchT);
+      pinchT = setTimeout(() => { localStorage.setItem(rowKey(), S.rowH); grid.relayout(); renderScrubber(); }, 60);
+    }
+  }, { passive: false });
+  scroller.addEventListener('touchend', () => { d0 = 0; }, { passive: true });
+}
+var pinchT = 0;
 window.addEventListener('hashchange', () => {
   route();
   if (S.tab === 'ordner') S.lastFolder = S.folderId;

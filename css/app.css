@@ -55,11 +55,11 @@ svg { display: block; }
 .ib { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; color: var(--mute); }
 .ib:hover { color: var(--text); background: rgba(255,255,255,.05); }
 .ib svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-[data-tip]:hover::after {
+@media (hover: hover) { [data-tip]:hover::after {
   content: attr(data-tip); position: absolute; top: calc(100% + 3px); right: 50%; transform: translateX(50%);
   font-size: 10.5px; color: #9a9ca2; white-space: nowrap; pointer-events: none; font-weight: 400;
   text-shadow: 0 0 4px #000, 0 0 2px #000; z-index: 99;
-}
+} }
 #blogin { display: none; color: var(--acc); }
 body.needlogin #blogin { display: grid; animation: pulse 1.6s infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
@@ -97,17 +97,17 @@ body.scrub #scroller::-webkit-scrollbar { display: none; }
 
 /* ---------- Raster */
 .grid { position: relative; width: 100%; }
-.t, .gh, .fc { position: absolute; left: 0; top: 0; will-change: transform; contain: layout paint; }
+.t, .gh, .fc { position: absolute; left: 0; top: 0; contain: strict; }
 .t { background: var(--tile); overflow: hidden; cursor: pointer; border-radius: 2px; }
-.t img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .18s; display: block; }
+.t img { width: 100%; height: 100%; object-fit: cover; opacity: 0; display: block; }
 .t img.ok { opacity: 1; }
-.t:hover img { filter: brightness(1.08); }
+
 .fav {
   position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; display: grid; place-items: center;
   opacity: 0; transition: opacity .15s;
 }
 .fav svg { width: 19px; height: 19px; fill: rgba(0,0,0,.25); stroke: #fff; stroke-width: 1.8; filter: drop-shadow(0 0 2px rgba(0,0,0,.6)); }
-.t:hover .fav { opacity: .9; }
+@media (hover: hover) { .t:hover .fav { opacity: .9; }  }
 .t.on .fav { opacity: 1; }
 .t.on .fav svg { fill: var(--acc); stroke: var(--acc); }
 
@@ -152,7 +152,7 @@ body.sidecol[data-tab="ordner"] #sideopen { display: block; }
 body.scrub #scrubber { display: block; }
 .ym { position: absolute; right: 10px; transform: translateY(-50%); font-size: 10.5px; color: var(--dim); pointer-events: none; }
 #scrubber::before { content: ""; position: absolute; right: 4px; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
-#scrubpos { position: absolute; right: 1px; width: 7px; height: 3px; margin-top: -1px; background: var(--acc); border-radius: 2px; pointer-events: none; }
+#scrubpos { position: absolute; top: 0; right: 1px; width: 7px; height: 3px; margin-top: -1px; background: var(--acc); border-radius: 2px; pointer-events: none; }
 #bubble {
   display: none; position: absolute; right: calc(100% + 6px); transform: translateY(-50%);
   background: var(--acc); color: #1a1408; font-weight: 600; font-size: 12.5px; padding: 4px 10px; border-radius: 14px; white-space: nowrap; pointer-events: none;
@@ -162,7 +162,9 @@ body.scrub #scrubber { display: block; }
 
 /* ---------- Großansicht */
 #viewer { position: fixed; inset: 0; background: #000; z-index: 60; user-select: none; touch-action: none; }
-#viewer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#viewer .stage { position: absolute; inset: 0; transform-origin: 50% 50%; }
+#viewer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; -webkit-user-drag: none; }
+#viewer.zoomed .nav { display: none; }
 #viewer .lo { filter: blur(0); }
 #viewer .hi { opacity: 0; transition: opacity .15s; }
 #viewer .hi.ok { opacity: 1; }
@@ -233,3 +235,69 @@ body.scrub #scrubber { display: block; }
   transition: .2s; pointer-events: none;
 }
 #toast.on { opacity: 1; transform: none; }
+
+/* ---------- Handy-Menü */
+#bmenu { display: none; }
+#menu {
+  position: absolute; right: 8px; top: calc(100% - 4px); z-index: 40; background: #24252a; border-radius: 10px;
+  padding: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.5); min-width: 200px;
+}
+#menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; border-radius: 7px; font-size: 15px; text-align: left; }
+#menu button:active { background: rgba(255,255,255,.07); }
+#menu svg { width: 20px; height: 20px; fill: none; stroke: var(--mute); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#up, #here { display: none; }
+
+/* ---------- Handy */
+@media (max-width: 760px) {
+  :root { --head: 50px; --sub: 40px; --scrub: 34px; }
+  body { font-size: 15px; }
+  #top { gap: 10px; padding: env(safe-area-inset-top) 4px 0 12px; height: calc(var(--head) + env(safe-area-inset-top)); }
+  #subbar { top: calc(var(--head) + env(safe-area-inset-top)); padding: 0 10px 0 4px; }
+  #main { top: calc(var(--head) + var(--sub) + env(safe-area-inset-top)); }
+  .logo span { display: none; }
+  .logo svg { width: 26px; height: 26px; }
+  #tabs { flex: 1; gap: 0; min-width: 0; }
+  #tabs a { padding: 0 10px; font-size: 14.5px; flex: none; }
+  .tools { gap: 0; }
+  #brefresh, #bfolder, #blogout { display: none; }
+  #bmenu { display: grid; }
+  .ib { width: 40px; height: 40px; }
+
+  /* Unterleiste: Jahre stehen am rechten Rand, Ordner zeigen Name + zurück */
+  body[data-tab="zeit"] #subitems { display: none; }
+  body[data-tab="ordner"] #up { display: grid; place-items: center; width: 34px; font-size: 24px; color: var(--mute); }
+  body[data-tab="ordner"] #here { display: block; align-self: center; flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-tab="ordner"] #count { display: none; }
+  body:not([data-tab="ordner"]) #subbar { display: none; }
+  body:not([data-tab="ordner"]) #tabs a.on { background: none; }
+  body:not([data-tab="ordner"]) #main { top: calc(var(--head) + env(safe-area-inset-top)); }
+  #subitems a { padding: 0 10px; font-size: 14px; }
+
+  body[data-tab="ordner"] #sidebar, #sideopen { display: none !important; }
+  .t { border-radius: 0; }
+  .gh { height: 46px; padding: 0 6px 9px; }
+  .gh .l { font-size: 15.5px; }
+  .fc .fi { border-radius: 5px; }
+  .fc .fn { padding: 4px 2px 0; }
+  .fc .a { font-size: 13.5px; }
+  .ym { right: 6px; font-size: 9.5px; }
+  #bubble { font-size: 14px; padding: 6px 12px; }
+
+  /* Großansicht */
+  .vbar { padding: calc(10px + env(safe-area-inset-top)) 4px 30px 14px; gap: 8px; }
+  .vc { display: none; }
+  .vext { display: none !important; }
+  .nav { display: none; }
+  .vm { flex-direction: column; gap: 0; }
+
+  /* Suche ohne Unschärfe (zu teuer für alte Handys) */
+  #search { backdrop-filter: none; background: var(--panel); }
+  .spanel { top: 0; left: 0; transform: none; width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+  .shead { padding: calc(6px + env(safe-area-inset-top)) 4px 6px 14px; }
+  #q { font-size: 17px; }
+
+  .cpanel { width: 100%; height: 100%; border-radius: 0; }
+  .cfoot { flex-direction: column; }
+  #chlink { height: 42px; }
+  .chr { padding: 13px 20px 13px 46px; }
+}

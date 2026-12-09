@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1280">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bildarchiv</title>
 <meta name="theme-color" content="#0f1012">
 <meta name="referrer" content="no-referrer">
@@ -29,11 +29,18 @@
     <button class="ib" id="brefresh" data-tip="Neu einlesen"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></svg></button>
     <button class="ib" id="bfolder" data-tip="Ordner wechseln"><svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></button>
     <button class="ib" id="blogout" data-tip="Abmelden und Daten löschen"><svg viewBox="0 0 24 24"><path d="M14 17l5-5-5-5M19 12H8M10 20H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg></button>
+    <button class="ib" id="bmenu" aria-label="Menü"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+  <div id="menu" hidden>
+    <button data-act="refresh"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></svg>Neu einlesen</button>
+    <button data-act="folder"><svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>Ordner wechseln</button>
+    <button data-act="logout"><svg viewBox="0 0 24 24"><path d="M14 17l5-5-5-5M19 12H8M10 20H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>Abmelden</button>
   </div>
   <div id="prog"></div>
 </header>
 
 <div id="subbar">
+  <button id="up" aria-label="Übergeordneter Ordner">‹</button><span id="here"></span>
   <div id="subitems"></div>
   <span id="count"></span>
 </div>

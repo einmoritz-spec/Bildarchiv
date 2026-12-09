@@ -1,8 +1,6 @@
 // Virtuelles Bilderraster ohne Zuschnitt (Zeilen auf volle Breite gestreckt).
 // Im DOM liegen immer nur die gerade sichtbaren Kacheln.
 
-const GAP = 4;
-const PAD = 16;
 const HEAD_H = 52;
 const SEC_GAP = 8;
 const BUCKETS = [160, 240, 320, 400, 512, 640, 800];
@@ -34,6 +32,7 @@ export class Grid {
     this.sc.addEventListener('scroll', () => this.onScroll(), { passive: true });
     new ResizeObserver(() => {
       if (!this.el.isConnected || !this.sc.clientWidth) return;
+      this.vh = this.sc.clientHeight;
       if (Math.abs(this.sc.clientWidth - this.width) > 1) this.relayout();
       else this.render();
     }).observe(this.sc);
@@ -76,12 +75,20 @@ export class Grid {
   }
 
   clearNodes() {
-    for (const [, n] of this.nodes) n.remove();
+    for (const [key, n] of this.nodes) {
+      const kind = key[0];
+      if (this.pool[kind].length < 300) { n.style.display = 'none'; this.pool[kind].push(n); }
+      else n.remove();
+    }
     this.nodes.clear();
   }
 
   layout() {
-    const W = Math.max(200, this.sc.clientWidth - PAD * 2);
+    this.ver = (this.ver || 0) + 1;
+    this.vh = this.sc.clientHeight;
+    this.P = this.o.pad?.() ?? 16;
+    this.G = this.o.gap?.() ?? 4;
+    const W = Math.max(200, this.sc.clientWidth - this.P * 2);
     this.width = this.sc.clientWidth;
     const H = this.rowH();
     const rows = [];
@@ -90,10 +97,11 @@ export class Grid {
 
     for (const sec of this.sections) {
       if (sec.folders?.length) {
-        const minW = this.o.folderMin || 190, g = 14;
+        const fm = this.o.folderMin;
+        const minW = (typeof fm === 'function' ? fm() : fm) || 190, g = this.G > 3 ? 14 : 8;
         const per = Math.max(1, Math.floor((W + g) / (minW + g)));
         const cw = (W - (per - 1) * g) / per;
-        const ch = cw * 0.72 + 46;
+        const ch = cw * 0.72 + (this.G > 3 ? 46 : 40);
         if (sec.folderLabel) {
           rows.push({ k: 'h', y, h: HEAD_H, label: sec.folderLabel, sub: '', key: sec.key + ':f' });
           y += HEAD_H;
@@ -115,17 +123,17 @@ export class Grid {
       for (let i = 0; i < its.length; i++) {
         sum += arOf(its[i]);
         const n = i - s + 1;
-        if (sum * H + (n - 1) * GAP >= W) {
-          const h = (W - (n - 1) * GAP) / sum;
+        if (sum * H + (n - 1) * this.G >= W) {
+          const h = (W - (n - 1) * this.G) / sum;
           rows.push({ k: 'r', y, h, s: sec._i + s, e: sec._i + i + 1, full: true });
-          y += h + GAP;
+          y += h + this.G;
           s = i + 1;
           sum = 0;
         }
       }
       if (s < its.length) {
         rows.push({ k: 'r', y, h: H, s: sec._i + s, e: sec._i + its.length, full: false });
-        y += H + GAP;
+        y += H + this.G;
       }
       if (its.length) y += SEC_GAP;
     }
@@ -186,7 +194,7 @@ export class Grid {
   }
 
   thumbSize(w, h) {
-    const px = Math.max(w, h) * (window.devicePixelRatio || 1);
+    const px = Math.max(w, h) * Math.min(2, window.devicePixelRatio || 1);
     return BUCKETS.find((b) => b >= px) || BUCKETS[BUCKETS.length - 1];
   }
 
@@ -194,7 +202,12 @@ export class Grid {
     let n = this.nodes.get(key);
     if (n) return n;
     n = this.pool[kind].pop();
-    if (!n) {
+    if (n) {
+      n.style.display = '';
+      this.nodes.set(key, n);
+      return n;
+    }
+    {
       n = document.createElement('div');
       if (kind === 'i') {
         n.className = 't';
@@ -247,6 +260,7 @@ export class Grid {
       if (n.dataset.id === it.id) {
         img.removeAttribute('src');
         n.dataset.src = '';
+        n._done = false;
         this.render();
       }
     });
@@ -257,88 +271,102 @@ export class Grid {
       this.clearNodes();
       return;
     }
-    const vh = this.sc.clientHeight;
-    const top = this.sc.scrollTop - vh * 0.5;
-    const bot = this.sc.scrollTop + vh * 1.5;
-    const W = this.width - PAD * 2;
+    const vh = this.vh || (this.vh = this.sc.clientHeight);
+    const st = (this.st = this.sc.scrollTop);
+    const top = st - vh * 0.5;
+    const bot = st + vh * 1.5;
+    const W = this.width - this.P * 2;
     const load = !this.fast;
-    const used = new Set();
     const isFav = this.o.isFav || (() => false);
+    const ver = this.ver;
+    const fid = (this.fid = (this.fid || 0) + 1);
 
     for (let ri = this.findRow(top); ri < this.rows.length && this.rows[ri].y <= bot; ri++) {
       const r = this.rows[ri];
       if (r.k === 'h') {
         const key = 'h' + r.key;
         const n = this.node(key, 'h');
-        used.add(key);
-        n.style.transform = `translate(${PAD}px,${r.y}px)`;
+        n._f = fid;
+        if (n._k === key && n._v === ver) continue;
+        n._k = key; n._v = ver;
+        n.style.transform = `translate(${this.P}px,${r.y}px)`;
         n.style.width = W + 'px';
         n.children[0].textContent = r.label;
         n.children[1].textContent = r.sub;
       } else if (r.k === 'f') {
-        let x = PAD;
-        for (let i = r.s; i < r.e; i++) {
+        let x = this.P;
+        for (let i = r.s; i < r.e; i++, x += r.cw + r.g) {
           const fo = this.folders[i];
           const key = 'f' + i;
           const n = this.node(key, 'f');
-          used.add(key);
-          n.dataset.f = i;
-          n.style.cssText = `transform:translate(${x}px,${r.y}px);width:${r.cw}px;height:${r.h}px`;
-          const img = n.querySelector('img');
-          const src = fo.cover ? this.o.thumbUrl(fo.cover, this.thumbSize(r.cw, r.cw * 0.72)) : '';
-          if (load && img.dataset.s !== src) {
-            img.dataset.s = src;
-            img.style.visibility = src ? '' : 'hidden';
-            if (src) img.src = src; else img.removeAttribute('src');
+          n._f = fid;
+          if (!(n._k === key && n._v === ver)) {
+            n._k = key; n._v = ver; n._src = null;
+            n.dataset.f = i;
+            n.style.cssText = `transform:translate(${x}px,${r.y}px);width:${r.cw}px;height:${r.h}px`;
+            n.querySelector('.a').textContent = fo.n;
+            n.querySelector('.b').textContent = fo.sub ?? (fo.count != null ? fo.count.toLocaleString('de-DE') : '');
+            n.title = fo.n;
           }
-          n.querySelector('.a').textContent = fo.n;
-          n.querySelector('.b').textContent = fo.sub ?? (fo.count != null ? fo.count.toLocaleString('de-DE') : '');
-          n.title = fo.n;
-          x += r.cw + r.g;
-        }
-      } else {
-        let x = PAD;
-        let used_w = 0;
-        const n_ = r.e - r.s;
-        const gaps = (n_ - 1) * GAP;
-        for (let i = r.s; i < r.e; i++) {
-          const it = this.items[i];
-          const key = 'i' + i;
-          const n = this.node(key, 'i');
-          used.add(key);
-          let w = arOf(it) * r.h;
-          if (r.full && i === r.e - 1) w = W - used_w - gaps; // Rundung ausgleichen
-          w = Math.max(10, w);
-          n.style.transform = `translate(${x}px,${r.y}px)`;
-          n.style.width = w + 'px';
-          n.style.height = r.h + 'px';
-          n.dataset.i = i;
-          const img = n.firstChild;
-          if (n.dataset.id !== it.id) {
-            n.dataset.id = it.id;
-            n.dataset.src = '';
-            img.classList.remove('ok');
-            img.removeAttribute('src');
-          }
-          n.classList.toggle('on', isFav(it.id));
-          if (load) {
-            const src = this.o.thumbUrl(it, this.thumbSize(w, r.h));
-            if (src && n.dataset.src !== src) {
-              n.dataset.src = src;
-              img.src = src;
+          if (load && n._src === null) {
+            const img = n.querySelector('img');
+            const src = fo.cover ? this.o.thumbUrl(fo.cover, this.thumbSize(r.cw, r.cw * 0.72)) : '';
+            n._src = src;
+            if (img.dataset.s !== src) {
+              img.dataset.s = src;
+              img.style.visibility = src ? '' : 'hidden';
+              if (src) img.src = src; else img.removeAttribute('src');
             }
           }
-          x += w + GAP;
-          used_w += w;
+        }
+      } else {
+        let x = this.P;
+        let usedW = 0;
+        const gaps = (r.e - r.s - 1) * this.G;
+        for (let i = r.s; i < r.e; i++) {
+          const it = this.items[i];
+          let w = arOf(it) * r.h;
+          if (r.full && i === r.e - 1) w = W - usedW - gaps; // Rundung ausgleichen
+          w = Math.max(10, w);
+          const key = 'i' + i;
+          const n = this.node(key, 'i');
+          n._f = fid;
+          if (!(n._k === key && n._v === ver)) {
+            n._k = key; n._v = ver;
+            n.style.transform = `translate(${x}px,${r.y}px)`;
+            n.style.width = w + 'px';
+            n.style.height = r.h + 'px';
+            n.dataset.i = i;
+            n._sz = this.thumbSize(w, r.h);
+            n._done = false;
+            if (n.dataset.id !== it.id) {
+              n.dataset.id = it.id;
+              n.dataset.src = '';
+              n.firstChild.classList.remove('ok');
+              n.firstChild.removeAttribute('src');
+            }
+            n.classList.toggle('on', isFav(it.id));
+          }
+          if (load && !n._done) {
+            n._done = true;
+            const src = this.o.thumbUrl(it, n._sz);
+            if (src && n.dataset.src !== src) {
+              n.dataset.src = src;
+              n.firstChild.src = src;
+            }
+          }
+          x += w + this.G;
+          usedW += w;
         }
       }
     }
     for (const [key, n] of this.nodes) {
-      if (!used.has(key)) {
+      if (n._f !== fid) {
         this.nodes.delete(key);
-        n.remove();
+        n._k = null;
         const kind = key[0];
-        if (this.pool[kind].length < 400) this.pool[kind].push(n);
+        if (this.pool[kind].length < 300) { n.style.display = 'none'; this.pool[kind].push(n); }
+        else n.remove();
       }
     }
   }
@@ -358,7 +386,7 @@ export class Grid {
 
   // Abschnitt, der gerade oben im Bild ist
   currentKey() {
-    const y = this.sc.scrollTop + 60;
+    const y = (this.st ?? this.sc.scrollTop) + 60;
     let cur = this.headers[0]?.key;
     let lo = 0, hi = this.headers.length - 1;
     while (lo <= hi) {

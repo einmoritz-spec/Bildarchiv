@@ -49,7 +49,9 @@ export function demoIndex() {
   return { rootId, rootName: 'Fotos', folders, files };
 }
 
+const JPG = new URLSearchParams(location.search).get('demo') === 'jpg';
 export function demoThumb(it, size) {
+  if (JPG) return `_demoimg/${it.hue % 24}_${it.w / 1000}x${it.h / 1000}.jpg?s=${size}`;
   const w = it.w >= it.h ? size : Math.round(size * it.w / it.h);
   const h = it.h >= it.w ? size : Math.round(size * it.h / it.w);
   const a = it.hue, b = (a + 40) % 360;
