@@ -44,6 +44,11 @@ function qs(o) {
 
 const ALL = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true' };
 
+export async function whoami() {
+  const d = await json(`${API}/about?fields=user(emailAddress)`);
+  return d.user?.emailAddress || '';
+}
+
 // --- Ordnerauswahl -------------------------------------------------------
 export async function listSubfolders(parentId) {
   const out = [];

@@ -1,5 +1,5 @@
 // Speichert nur die App selbst zwischen (keine Bilder, keine Drive-Daten).
-const V = 'ba-v3';
+const V = 'ba-v4';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/auth.js', 'js/config.js', 'js/drive.js',
   'js/grid.js', 'js/viewer.js', 'js/store.js', 'js/demo.js', 'icon.svg', 'manifest.webmanifest'];
 

@@ -527,7 +527,8 @@ function toggleFav(it) {
 }
 
 async function pushFavs() {
-  if (DEMO || !auth.getToken()) return;
+  if (DEMO) return;
+  if (!auth.getToken()) { showLoginHint(); return; }
   try { await drive.saveFavs({ at: S.favAt, ids: [...S.favs] }); }
   catch (e) { console.warn(e); }
 }
@@ -555,7 +556,9 @@ function thumbError(it, retry) {
   if (DEMO || it._retried) return;
   it._retried = true;
   errBurst++;
-  if (errBurst > 25 && !S.indexing && auth.getToken()) reindex(true);
+  if (errBurst > 25 && !S.indexing) {
+    if (auth.getToken()) reindex(true); else pendingReindex = true;
+  }
   thumbQ.push([it, retry]);
   pumpThumbs();
 }
@@ -649,7 +652,7 @@ async function reindex(background) {
     await saveIndex();
   } catch (e) {
     S.indexing = false;
-    if (e instanceof drive.AuthError) showLoginHint();
+    if (e instanceof drive.AuthError) { pendingReindex = true; showLoginHint(); }
     else toast('Einlesen fehlgeschlagen: ' + e.message);
     console.error(e);
   } finally {
@@ -717,42 +720,72 @@ function showLoginHint() {
   document.body.classList.add('needlogin');
 }
 
+let loggingIn = false;
 async function doLogin() {
+  if (loggingIn) return;
+  loggingIn = true;
   try {
     await auth.signIn();
+    $('#loginerr').textContent = '';
     document.body.classList.remove('needlogin');
     $('#login').hidden = true;
-    pumpThumbs();
-    await afterLogin();
+    if (!started) startApp(); else onToken();
   } catch (e) {
     $('#loginerr').textContent = e.message === 'access_denied' ? 'Zugriff nicht erlaubt' : e.message;
+  } finally {
+    loggingIn = false;
   }
 }
 
 let started = false;
-async function afterLogin() {
-  if (started) {
-    // erneute Anmeldung während der Sitzung
-    pushFavs();
+let pendingReindex = false;
+
+// Startet sofort aus dem Zwischenspeicher – auch ohne gültige Anmeldung
+async function startApp() {
+  if (!S.rootId) {
+    if (auth.getToken()) { started = true; chooseFolder(); } else $('#login').hidden = false;
     return;
   }
-  started = true;
-  if (!S.rootId) { chooseFolder(); return; }
   let cached = await store.get('index').catch(() => null);
   if (typeof cached === 'string') { try { cached = JSON.parse(cached); } catch { cached = null; } }
-  if (cached && cached.rootId === S.rootId && cached.files?.length) {
+  const hasCache = cached && cached.rootId === S.rootId && cached.files?.length;
+  if (!hasCache && !auth.getToken()) { $('#login').hidden = false; return; }
+  started = true;
+  if (hasCache) {
     S.indexedAt = cached.at || 0;
     apply(cached);
     route();
-    const old = Date.now() - S.indexedAt > REINDEX_AFTER_H * 3600_000;
-    if (old) reindex(true);
+    if (Date.now() - S.indexedAt > REINDEX_AFTER_H * 3600_000) pendingReindex = true;
   } else {
     apply({ folders: [], files: [] });
     route();
-    reindex(false);
+    pendingReindex = true;
+  }
+  if (auth.getToken()) onToken();
+  else if (pendingReindex) showLoginHint();
+}
+
+// Wird nach jeder (auch stillen) Anmeldung aufgerufen
+function onToken() {
+  pumpThumbs();
+  if (!localStorage.getItem('ba_email')) drive.whoami().then(auth.setHint).catch(() => {});
+  if (pendingReindex) {
+    pendingReindex = false;
+    reindex(S.files.length > 0);
   }
   syncFavs();
 }
+
+// Abgelaufene Anmeldung still beim nächsten Tippen erneuern (Google erlaubt das
+// Anmeldefenster nur nach einer Berührung). Ist man bei Google angemeldet, schließt
+// es sich von selbst wieder.
+let lastSilent = 0;
+document.addEventListener('click', () => {
+  if (DEMO || !started || !document.body.classList.contains('needlogin')) return;
+  if (Date.now() - lastSilent < 20_000) return;
+  lastSilent = Date.now();
+  doLogin();
+}, true);
 
 async function logout() {
   auth.signOut();
@@ -832,7 +865,10 @@ document.querySelectorAll('#tabs a').forEach((a) => {
   };
 });
 $('#bsearch').onclick = openSearch;
-$('#brefresh').onclick = () => (auth.getToken() || DEMO ? reindex(true) : showLoginHint());
+$('#brefresh').onclick = () => {
+  if (auth.getToken() || DEMO) reindex(S.files.length > 0);
+  else { pendingReindex = true; showLoginHint(); }
+};
 $('#bfolder').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : chooseFolder());
 $('#blogout').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : logout());
 $('#blogin').onclick = doLogin;
@@ -909,11 +945,7 @@ async function boot() {
   } catch (e) {
     $('#loginerr').textContent = e.message;
   }
-  if (auth.getToken()) {
-    afterLogin();
-  } else {
-    $('#login').hidden = false;
-  }
+  startApp();
 }
 
 if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') {
