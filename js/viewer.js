@@ -6,7 +6,13 @@ const ICON = {
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M12 15V3.5m0 0L7.5 8M12 3.5 16.5 8M7 11H5.5A1.5 1.5 0 0 0 4 12.5v6A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5H17"/></svg>',
+  show: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5z"/></svg>',
 };
+const SHOW_MS = 5000;
+const dur = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 const fmt = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -18,12 +24,16 @@ export class Viewer {
     this.i = 0;
     root.innerHTML = `
       <div class="stage"><img class="lo" alt="" referrerpolicy="no-referrer"><img class="hi" alt="" referrerpolicy="no-referrer"></div>
+      <button class="vplay" aria-label="Video abspielen">${ICON.play}<span></span></button>
+      <div class="vframe"></div>
       <button class="nav p" data-tip="Zurück">${ICON.prev}</button>
       <button class="nav n" data-tip="Weiter">${ICON.next}</button>
       <div class="vbar">
         <div class="vinfo"><div class="vn"></div><div class="vm"><span class="vd"></span><a class="vp" href="#"></a></div></div>
         <div class="vtools">
           <span class="vc"></span>
+          <button class="ib vshow" data-tip="Diashow (Leertaste)">${ICON.show}</button>
+          <button class="ib vshare" data-tip="Teilen">${ICON.share}</button>
           <button class="ib vfav" data-tip="Favorit (S)">${ICON.fav}</button>
           <button class="ib vdl" data-tip="Original herunterladen">${ICON.down}</button>
           <a class="ib vext" target="_blank" rel="noopener" data-tip="In Drive öffnen">${ICON.ext}</a>
@@ -40,6 +50,12 @@ export class Viewer {
     root.querySelector('.vx').onclick = () => this.close();
     root.querySelector('.vfav').onclick = () => this.toggleFav();
     root.querySelector('.vdl').onclick = () => this.o.download(this.cur());
+    root.querySelector('.vshare').onclick = () => this.o.share(this.cur());
+    root.querySelector('.vshow').onclick = () => (this.playing ? this.stopShow() : this.startShow());
+    root.querySelector('.vplay').onclick = () => this.playVideo();
+    document.addEventListener('visibilitychange', () => {
+      if (this.playing && document.visibilityState === 'visible') this.lockScreen();
+    });
     root.querySelector('.vp').onclick = (e) => {
       e.preventDefault();
       this.o.onFolder(this.cur());
@@ -79,7 +95,8 @@ export class Viewer {
     };
     const r = this.root;
     r.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.vbar,.nav')) return;
+      if (e.target.closest('.vbar,.nav,.vplay')) return;
+      if (this.playing) { this.stopShow(); return; }
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (P.size === 1) { start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y, t: Date.now() }; moved = false; }
       if (P.size === 2) {
@@ -166,6 +183,8 @@ export class Viewer {
 
   close() {
     if (this.root.hidden) return;
+    this.stopShow();
+    this.stopVideo();
     this.root.hidden = true;
     document.body.classList.remove('viewing');
     this.hi.removeAttribute('src');
@@ -179,12 +198,92 @@ export class Viewer {
     if (j < 0 || j >= this.list.length) return;
     this.i = j;
     this.show();
+    if (this.playing) this.tick();
   }
 
-  show() {
+  // ---- Diashow
+  startShow() {
+    if (!this.list.some((x) => !x.v)) return;
+    this.playing = true;
+    this.root.classList.add('playing', 'idle');
+    this.root.querySelector('.vshow').innerHTML = ICON.pause;
+    if (this.cur()?.v) { this.advance(); return; }
+    // Vollbild und Bildschirm wach halten (wichtig auf dem Handy)
+    try { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); } catch {}
+    this.lockScreen();
+    this.tick();
+  }
+
+  stopShow() {
+    if (!this.playing) return;
+    this.playing = false;
+    clearTimeout(this.showT);
+    this.root.classList.remove('playing', 'idle');
+    this.root.querySelector('.vshow').innerHTML = ICON.show;
+    this.lock?.release?.().catch(() => {});
+    this.lock = null;
+  }
+
+  lockScreen() {
+    navigator.wakeLock?.request('screen').then((l) => { this.lock = l; }).catch(() => {});
+  }
+
+  tick() {
+    clearTimeout(this.showT);
+    this.showT = setTimeout(() => this.advance(), SHOW_MS);
+  }
+
+  advance() {
+    if (!this.playing) return;
+    const n = this.list.length;
+    let j = this.i;
+    for (let k = 0; k < n; k++) { j = (j + 1) % n; if (!this.list[j].v) break; }
+    // erst umschalten, wenn das nächste Bild geladen ist
+    const im = new Image();
+    im.referrerPolicy = 'no-referrer';
+    let done = false;
+    const go = () => {
+      if (done || !this.playing) return;
+      done = true;
+      this.i = j;
+      this.show(true);
+      this.tick();
+    };
+    im.onload = im.onerror = go;
+    setTimeout(go, 4000);
+    im.src = this.o.thumbUrl(this.list[j], this.bigSize());
+  }
+
+  // ---- Video
+  playVideo() {
+    const it = this.cur();
+    if (!it?.v) return;
+    const url = this.o.videoUrl(it);
+    if (!url) return;
+    this.stopShow();
+    const f = this.root.querySelector('.vframe');
+    f.innerHTML = `<iframe src="${url}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    this.root.classList.add('vplaying');
+  }
+
+  stopVideo() {
+    const f = this.root.querySelector('.vframe');
+    if (f.firstChild) f.innerHTML = '';
+    this.root.classList.remove('vplaying');
+  }
+
+  show(fade = false) {
     const it = this.cur();
     if (!it) return;
     this.resetZoom();
+    this.stopVideo();
+    this.root.classList.toggle('isvideo', !!it.v);
+    this.root.querySelector('.vplay span').textContent = it.v && it.d ? dur(it.d) : '';
+    if (fade) {
+      this.stage.classList.remove('fade');
+      void this.stage.offsetWidth;
+      this.stage.classList.add('fade');
+    }
     this.tried = false;
     if (this.blobUrl) { URL.revokeObjectURL(this.blobUrl); this.blobUrl = null; }
     this.lo.src = this.o.thumbUrl(it, 400);
@@ -230,6 +329,7 @@ export class Viewer {
     else if (e.key === 'ArrowLeft') this.go(-1);
     else if (e.key === 'Escape') this.close();
     else if (e.key === 's' || e.key === 'S') this.toggleFav();
+    else if (e.key === ' ') this.playing ? this.stopShow() : this.startShow();
     else return false;
     return true;
   }

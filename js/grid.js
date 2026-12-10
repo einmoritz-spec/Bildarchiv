@@ -21,7 +21,8 @@ export class Grid {
     this.rows = [];
     this.headers = [];
     this.nodes = new Map();
-    this.pool = { i: [], h: [], f: [] };
+    this.pool = { i: [], h: [], f: [], s: [] };
+    this.strips = [];
     this.total = 0;
     this.width = 0;
     this.lastTop = 0;
@@ -41,6 +42,12 @@ export class Grid {
       const fav = e.target.closest('.fav');
       const t = e.target.closest('[data-i]');
       const fo = e.target.closest('[data-f]');
+      const sc = e.target.closest('[data-c]');
+      if (sc) {
+        const st = sc.closest('[data-si]');
+        this.o.onStrip?.(this.strips[+st.dataset.si][+sc.dataset.c]);
+        return;
+      }
       if (fav && t) {
         e.stopPropagation();
         this.o.onFav?.(this.items[+t.dataset.i]);
@@ -94,8 +101,19 @@ export class Grid {
     const rows = [];
     const headers = [];
     let y = 12;
+    this.strips = [];
 
     for (const sec of this.sections) {
+      // waagerecht wischbare Leiste (z. B. „An diesem Tag“)
+      if (sec.strip?.length) {
+        rows.push({ k: 'h', y, h: HEAD_H, label: sec.label, sub: sec.sub || '', key: sec.key });
+        y += HEAD_H;
+        const sh = this.o.stripH?.() || 190;
+        rows.push({ k: 's', y, h: sh, si: this.strips.length, key: sec.key });
+        this.strips.push(sec.strip);
+        y += sh + SEC_GAP * 2;
+        continue;
+      }
       if (sec.folders?.length) {
         const fm = this.o.folderMin;
         const minW = (typeof fm === 'function' ? fm() : fm) || 190, g = this.G > 3 ? 14 : 8;
@@ -221,7 +239,11 @@ export class Grid {
         const f = document.createElement('button');
         f.className = 'fav';
         f.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.3 4.6 13a4.7 4.7 0 0 1 6.7-6.7l.7.7.7-.7a4.7 4.7 0 0 1 6.7 6.7z"/></svg>';
-        n.append(img, f);
+        const vb = document.createElement('span');
+        vb.className = 'vb';
+        n.append(img, f, vb);
+      } else if (kind === 's') {
+        n.className = 'gs';
       } else if (kind === 'h') {
         n.className = 'gh';
         n.innerHTML = '<span class="l"></span><span class="s"></span>';
@@ -293,6 +315,24 @@ export class Grid {
         n.style.width = W + 'px';
         n.children[0].textContent = r.label;
         n.children[1].textContent = r.sub;
+      } else if (r.k === 's') {
+        const key = 's' + r.key;
+        const n = this.node(key, 's');
+        n._f = fid;
+        if (n._k === key && n._v === ver) continue;
+        n._k = key; n._v = ver;
+        n.dataset.si = r.si;
+        n.style.cssText = `transform:translate(0px,${r.y}px);width:${this.width}px;height:${r.h}px;padding:0 ${this.P}px`;
+        const cw = Math.round((r.h - 40) * 0.8);
+        const ts = this.thumbSize(cw, r.h - 40);
+        n.innerHTML = this.strips[r.si].map((c, i) =>
+          `<div class="sc" data-c="${i}" style="width:${cw}px"><div class="si"><img referrerpolicy="no-referrer" decoding="async" alt="" src="${this.o.thumbUrl(c.cover, ts)}"></div>` +
+          `<div class="st"><b></b><span></span></div></div>`).join('');
+        this.strips[r.si].forEach((c, i) => {
+          const el = n.children[i];
+          el.querySelector('b').textContent = c.title;
+          el.querySelector('span').textContent = c.sub;
+        });
       } else if (r.k === 'f') {
         let x = this.P;
         for (let i = r.s; i < r.e; i++, x += r.cw + r.g) {
@@ -346,6 +386,8 @@ export class Grid {
               n.firstChild.removeAttribute('src');
             }
             n.classList.toggle('on', isFav(it.id));
+            n.classList.toggle('vid', !!it.v);
+            if (it.v) n.lastChild.textContent = it.d ? `${Math.floor(it.d / 60)}:${String(it.d % 60).padStart(2, '0')}` : '';
           }
           if (load && !n._done) {
             n._done = true;
@@ -369,6 +411,18 @@ export class Grid {
         else n.remove();
       }
     }
+  }
+
+  firstVisible() {
+    const st = this.sc.scrollTop;
+    for (let i = this.findRow(st); i < this.rows.length; i++) if (this.rows[i].k === 'r') return this.rows[i].s;
+    return 0;
+  }
+
+  // Bildquellen neu berechnen (z. B. nach frischen Vorschaulinks)
+  reload() {
+    for (const [, n] of this.nodes) { n._done = false; if (n._src !== undefined) n._src = null; }
+    this.render();
   }
 
   // Favoriten-Markierung ohne Neuaufbau aktualisieren

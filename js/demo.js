@@ -40,6 +40,7 @@ export function demoIndex() {
           w: w * 1000, h: h * 1000,
           th: 'demo',
           hue: Math.floor(rnd() * 360),
+          ...(iid % 37 === 0 ? { v: 1, d: 4 + Math.floor(rnd() * 150) } : {}),
         });
         iid++;
       }

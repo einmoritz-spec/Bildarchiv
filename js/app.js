@@ -5,6 +5,7 @@ import * as drive from './drive.js';
 import { Grid } from './grid.js';
 import { Viewer } from './viewer.js';
 import { demoIndex, demoThumb } from './demo.js';
+import { parseDate } from './datesearch.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -55,11 +56,9 @@ function apply(data) {
   const F = new Map();
   F.set(S.rootId, { id: S.rootId, n: S.rootName || 'Ordner', p: null, kids: [], own: [], count: 0, cover: null });
   for (const f of data.folders) F.set(f.id, { id: f.id, n: f.n, p: f.p, kids: [], own: [], count: 0, cover: null });
-  for (const f of F.values()) if (f.p && F.has(f.p)) F.get(f.p).kids.push(f);
-  const files = data.files.filter((f) => F.has(f.p));
-  for (const f of files) F.get(f.p).own.push(f);
+  for (const f of F.values()) if (f.p && F.has(f.p) && f.id !== S.rootId) F.get(f.p).kids.push(f);
 
-  // Anzahl (mit Unterordnern) und Titelbild je Ordner, von unten nach oben
+  // Nur Ordner, die wirklich unter dem Hauptordner hängen
   const order = [];
   const stack = [F.get(S.rootId)];
   while (stack.length) {
@@ -68,6 +67,14 @@ function apply(data) {
     f.kids.sort((a, b) => a.n.localeCompare(b.n, 'de', { numeric: true }));
     for (const k of f.kids) stack.push(k);
   }
+  if (order.length !== F.size) {
+    const reach = new Set(order.map((f) => f.id));
+    for (const id of [...F.keys()]) if (!reach.has(id)) F.delete(id);
+  }
+  const files = data.files.filter((f) => F.has(f.p));
+  for (const f of files) F.get(f.p).own.push(f);
+
+  // Anzahl (mit Unterordnern) und Titelbild je Ordner, von unten nach oben
   for (let i = order.length - 1; i >= 0; i--) {
     const f = order[i];
     f.own.sort((a, b) => b.t - a.t);
@@ -81,8 +88,10 @@ function apply(data) {
   S.byDate = files.slice().sort((a, b) => b.t - a.t);
   S.months = [];
   let cur = null;
+  S.otd = null;
   for (const f of S.byDate) {
     const d = new Date(f.t);
+    f.Y = d.getFullYear(); f.M = d.getMonth(); f.D = d.getDate();
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     if (!cur || cur.key !== key) {
       cur = { key, y: d.getFullYear(), label: `${MONTHS[d.getMonth()]} ${d.getFullYear()}`, items: [] };
@@ -113,6 +122,8 @@ const grid = new Grid(scroller, {
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
   onFolder: (fo) => openFolder(fo.id),
+  onStrip: (c) => viewer.open(c.items, 0),
+  stripH: () => (S.mobile ? 176 : 214),
   onError: thumbError,
   onArFix: () => markDirty(),
   onScroll: () => { updateSubActive(); updateScrubPos(); },
@@ -125,6 +136,11 @@ const viewer = new Viewer($('#viewer'), {
   folderPath: (it) => folderPath(it.p),
   onFolder: (it) => { closeViewerNow(); openFolder(it.p, history.state?.v); },
   download,
+  share,
+  videoUrl: (it) => {
+    if (DEMO) { toast('Im Testmodus nicht verfügbar'); return ''; }
+    return `https://drive.google.com/file/d/${it.id}/preview`;
+  },
   onBigError: bigError,
 });
 
@@ -198,8 +214,51 @@ function render(keepScroll = false) {
   $('#empty').hidden = !!(grid.items.length || grid.folders.length) || S.indexing;
 }
 
+// ---- An diesem Tag: Bilder vom heutigen Datum aus früheren Jahren
+const SHORT = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
+function onThisDay() {
+  const now = new Date();
+  const dayKey = now.toDateString();
+  if (S.otd && S.otd.day === dayKey) return S.otd.sec;
+  const Y = now.getFullYear(), M = now.getMonth(), D = now.getDate();
+  const collect = (near) => {
+    const by = new Map();
+    for (const f of S.byDate) {
+      if (f.Y >= Y) continue;
+      let hit;
+      if (!near) hit = f.M === M && f.D === D;
+      else {
+        // Nachbartage (±3) im selben Jahr
+        const diff = Math.round((Date.UTC(Y, f.M, f.D) - Date.UTC(Y, M, D)) / 86400000);
+        hit = Math.abs(diff) <= 3;
+      }
+      if (hit) { let a = by.get(f.Y); if (!a) by.set(f.Y, (a = [])); a.push(f); }
+    }
+    return by;
+  };
+  let near = false;
+  let by = collect(false);
+  if (!by.size) { by = collect(true); near = true; }
+  const cards = [...by.entries()].sort((a, b) => b[0] - a[0]).map(([y, items]) => {
+    items.sort((a, b) => a.t - b.t);
+    const ago = Y - y;
+    return {
+      title: ago === 1 ? 'Vor 1 Jahr' : `Vor ${ago} Jahren`,
+      sub: `${near ? '' : D + '. '}${SHORT[M]} ${y} · ${num(items.length)}`,
+      cover: items.find((x) => !x.v) || items[0],
+      items,
+    };
+  });
+  const sec = cards.length ? { key: 'otd', label: near ? 'Diese Woche' : 'An diesem Tag', strip: cards } : null;
+  S.otd = { day: dayKey, sec };
+  return sec;
+}
+
 function sections() {
-  if (S.tab === 'zeit') return S.months;
+  if (S.tab === 'zeit') {
+    const otd = onThisDay();
+    return otd ? [otd, ...S.months] : S.months;
+  }
   if (S.tab === 'favoriten') {
     return S.months
       .map((m) => ({ ...m, items: m.items.filter((f) => S.favs.has(f.id)) }))
@@ -473,21 +532,49 @@ searchInput.addEventListener('keydown', (e) => {
 });
 searchEl.addEventListener('click', (e) => { if (e.target === searchEl) closeSearch(); });
 
+function folderNorm(f) {
+  return (f._ps ??= norm(folderPath(f.id)));
+}
+
+const fmtDay = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
 function doSearch() {
-  const toks = norm(searchInput.value.trim()).split(/\s+/).filter(Boolean);
-  if (!toks.length) { sgrid.setData([]); $('#sres').scrollTop = 0; return; }
-  const fo = [];
-  for (const f of S.folders.values()) {
-    if (f.id === S.rootId) continue;
-    const s = f._s ??= norm(f.n);
-    if (toks.every((t) => s.includes(t))) fo.push(f);
-  }
-  fo.sort((a, b) => b.count - a.count);
+  const raw = searchInput.value.trim();
+  const toks = norm(raw).split(/\s+/).filter(Boolean);
+  if (!toks.length) { sgrid.setData([]); $('#sres').scrollTop = 0; $('#snone').hidden = true; return; }
+  const { test, rest } = parseDate(toks);
+
+  // Bilder: Datum passt und alle übrigen Wörter stehen im Namen oder im Ordnerpfad
   const im = [];
+  const hitFolders = new Set();
   for (const f of S.byDate) {
-    const s = f._s ??= norm(f.n);
-    if (toks.every((t) => s.includes(t))) im.push(f);
+    if (test && !test(f.Y, f.M, f.D)) continue;
+    if (rest.length) {
+      const s = (f._s ??= norm(f.n));
+      const fo = S.folders.get(f.p);
+      const ps = fo ? folderNorm(fo) : '';
+      if (!rest.every((t) => s.includes(t) || ps.includes(t))) continue;
+    }
+    im.push(f);
+    hitFolders.add(f.p);
   }
+
+  // Ordner: Name passt (bei Datumssuche nur Ordner mit passenden Bildern)
+  const fo = [];
+  if (rest.length) {
+    let withHits = null;
+    if (test) {
+      withHits = new Set();
+      for (const id of hitFolders) for (let f = S.folders.get(id); f && !withHits.has(f.id); f = S.folders.get(f.p)) withHits.add(f.id);
+    }
+    for (const f of S.folders.values()) {
+      if (f.id === S.rootId) continue;
+      if (withHits && !withHits.has(f.id)) continue;
+      const s = (f._s ??= norm(f.n));
+      if (rest.every((t) => s.includes(t))) fo.push(f);
+    }
+    fo.sort((a, b) => b.count - a.count);
+  }
+
   const secs = [];
   if (fo.length) {
     secs.push({
@@ -496,7 +583,14 @@ function doSearch() {
       folders: fo.slice(0, 120).map((f) => ({ ...f, count: null, sub: `${folderPath(f.p)} · ${num(f.count)}` })),
     });
   }
-  if (im.length) secs.push({ key: 'si', label: 'Bilder', sub: num(im.length), items: im });
+  if (im.length) {
+    let label = 'Bilder';
+    if (test) {
+      const a = im[im.length - 1].t, b = im[0].t;
+      label = fmtDay.format(a) === fmtDay.format(b) ? fmtDay.format(a) : `${fmtDay.format(a)} – ${fmtDay.format(b)}`;
+    }
+    secs.push({ key: 'si', label, sub: num(im.length), items: im });
+  }
   sgrid.setData(secs);
   $('#sres').scrollTop = 0;
   $('#snone').hidden = !!secs.length;
@@ -550,34 +644,45 @@ async function syncFavs() {
 }
 
 // ---------------------------------------------------------------- Fehlerhafte Vorschaulinks
-const thumbQ = [];
-let thumbActive = 0, errBurst = 0;
+// Abgelaufene Links werden ordnerweise erneuert: eine Anfrage liefert alle Links eines Ordners.
+const thumbFolders = new Map();
+let thumbActive = 0;
 function thumbError(it, retry) {
-  if (DEMO || it._retried) return;
-  it._retried = true;
-  errBurst++;
-  if (errBurst > 25 && !S.indexing) {
-    if (auth.getToken()) reindex(true); else pendingReindex = true;
-  }
-  thumbQ.push([it, retry]);
+  if (DEMO) return;
+  if (it._retried && Date.now() - it._retried < 30 * 60_000) return;
+  it._retried = Date.now();
+  let q = thumbFolders.get(it.p);
+  if (!q) { q = []; thumbFolders.set(it.p, q); }
+  q.push(retry);
   pumpThumbs();
 }
 function pumpThumbs() {
-  while (thumbActive < 4 && thumbQ.length && auth.getToken()) {
-    const [it, retry] = thumbQ.shift();
+  while (thumbActive < 3 && thumbFolders.size && auth.getToken()) {
+    const [pid, retries] = thumbFolders.entries().next().value;
+    thumbFolders.delete(pid);
     thumbActive++;
-    drive.freshThumb(it.id)
-      .then((th) => { if (th) { it.th = th; markDirty(); retry(); } })
-      .catch(() => {})
+    drive.folderThumbs(pid)
+      .then((map) => {
+        for (const f of S.folders.get(pid)?.own || []) {
+          const th = map.get(f.id);
+          if (th && th !== f.th) { f.th = th; f._retried = Date.now(); }
+        }
+        markDirty();
+        retries.forEach((r) => r());
+        grid.reload();
+        sgrid.reload();
+      })
+      .catch((e) => { if (e instanceof drive.AuthError) { thumbFolders.set(pid, retries); showLoginHint(); } })
       .finally(() => { thumbActive--; pumpThumbs(); });
   }
-  if (thumbQ.length && !auth.getToken()) showLoginHint();
+  if (thumbFolders.size && !auth.getToken()) showLoginHint();
 }
 
 async function bigError(it, cb) {
   if (DEMO) return;
   try {
-    if (!it._bigRetry) {
+    if (!it._bigRetry || it.v) {
+      if (it._bigRetry) return;
       it._bigRetry = true;
       it.th = await drive.freshThumb(it.id);
       markDirty();
@@ -589,6 +694,46 @@ async function bigError(it, cb) {
   } catch (e) {
     if (e instanceof drive.AuthError) showLoginHint();
   }
+}
+
+// Teilen über das normale Teilen-Menü des Handys (WhatsApp, Mail …)
+async function share(it) {
+  if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
+  if (!navigator.share || !navigator.canShare) { download(it); return; }
+  if (!auth.getToken()) { showLoginHint(); toast('Bitte kurz neu anmelden'); return; }
+  try {
+    toast(it.v ? 'Video wird vorbereitet …' : 'Bild wird vorbereitet …');
+    const b = await drive.download(it.id);
+    const file = new File([b], it.n, { type: b.type || (it.v ? 'video/mp4' : 'image/jpeg') });
+    if (!navigator.canShare({ files: [file] })) { toast(''); download(it); return; }
+    toast('');
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      // Der Browser erlaubt Teilen nur direkt nach einem Tippen – dann zweiter Knopf
+      if (e.name === 'NotAllowedError') shareReady(file);
+    }
+  } catch (e) {
+    if (e instanceof drive.AuthError) showLoginHint();
+    toast('Teilen fehlgeschlagen');
+  }
+}
+
+function shareReady(file) {
+  const b = $('#sharenow');
+  b.hidden = false;
+  b.onclick = () => {
+    b.hidden = true;
+    navigator.share({ files: [file] }).catch(() => {});
+  };
+  setTimeout(() => { b.hidden = true; }, 15000);
+}
+
+// Diashow ab dem ersten sichtbaren Bild der aktuellen Ansicht
+function slideshow() {
+  if (!grid.items.length) return;
+  viewer.open(grid.items, Math.min(grid.items.length - 1, grid.firstVisible()));
+  viewer.startShow();
 }
 
 async function download(it) {
@@ -617,9 +762,9 @@ function saveIndex() {
   if (DEMO || !S.rootId) return;
   const folders = [];
   for (const f of S.folders.values()) if (f.id !== S.rootId) folders.push({ id: f.id, n: f.n, p: f.p });
-  const files = S.files.map(({ id, n, p, t, w, h, th }) => ({ id, n, p, t, w, h, th }));
+  const files = S.files.map(({ id, n, p, t, w, h, th, v, d }) => ({ id, n, p, t, w, h, th, v, d }));
   // als Text speichern: lädt auf alten Handys deutlich schneller als viele Einzelobjekte
-  return store.set('index', JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, folders, files })).catch(() => {});
+  return store.set('index', JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, ct: S.changeToken, folders, files })).catch(() => {});
 }
 
 // ---------------------------------------------------------------- Einlesen
@@ -632,6 +777,8 @@ async function reindex(background) {
   const acc = { folders: [], files: [] };
   let lastApply = performance.now();
   try {
+    // Merkpunkt vor dem Einlesen holen, damit keine Änderung verloren geht
+    const ct = await drive.startToken();
     const res = await drive.indexTree(S.rootId, (b) => {
       acc.folders.push(...b.folders);
       acc.files.push(...b.files);
@@ -645,20 +792,82 @@ async function reindex(background) {
       }
     });
     S.indexedAt = Date.now();
+    S.changeToken = ct;
     S.indexing = false;
-    errBurst = 0;
     apply(res);
     render(true);
     await saveIndex();
   } catch (e) {
     S.indexing = false;
-    if (e instanceof drive.AuthError) { pendingReindex = true; showLoginHint(); }
+    if (e instanceof drive.AuthError) { pendingSync = true; showLoginHint(); }
     else toast('Einlesen fehlgeschlagen: ' + e.message);
     console.error(e);
   } finally {
     document.body.classList.remove('busy');
     updateCount();
   }
+}
+
+// Holt nur die Änderungen seit dem letzten Mal (meist eine einzige kleine Anfrage)
+async function syncChanges() {
+  if (S.indexing || DEMO) return;
+  if (!S.changeToken || !S.files.length) return reindex(S.files.length > 0);
+  S.indexing = true;
+  document.body.classList.add('busy');
+  let full = false;
+  try {
+    const { changes, token } = await drive.changesSince(S.changeToken);
+    const folders = new Map();
+    for (const f of S.folders.values()) if (f.id !== S.rootId) folders.set(f.id, { id: f.id, n: f.n, p: f.p });
+    const files = new Map(S.files.map((f) => [f.id, f]));
+    const inTree = (pid) => pid === S.rootId || folders.has(pid);
+    let changed = false;
+
+    // Ordner zuerst (mehrere Durchgänge für neue verschachtelte Ordner), dann Dateien
+    const fChanges = changes.filter((c) => c.file && drive.isFolder(c.file) && !c.file.trashed);
+    for (let pass = 0, again = true; again && pass < 6; pass++) {
+      again = false;
+      for (const c of fChanges) {
+        const f = c.file, p = f.parents?.[0];
+        if (inTree(p)) {
+          const old = folders.get(f.id);
+          if (!old) {
+            again = true;
+            // ein bereits vorhandener Ordner wurde hierher verschoben: sein Inhalt fehlt noch
+            if (Date.parse(f.createdTime) < S.indexedAt) full = true;
+          }
+          if (!old || old.n !== f.name || old.p !== p) { folders.set(f.id, { id: f.id, n: f.name, p }); changed = true; }
+        } else if (folders.delete(f.id)) changed = true;
+      }
+    }
+    for (const c of changes) {
+      const f = c.file;
+      if (c.removed || !f || f.trashed) {
+        if (folders.delete(c.fileId) | files.delete(c.fileId)) changed = true;
+        continue;
+      }
+      if (drive.isFolder(f) || !drive.isMedia(f)) continue;
+      if (inTree(f.parents?.[0])) { files.set(f.id, drive.toFile(f)); changed = true; }
+      else if (files.delete(f.id)) changed = true;
+    }
+    S.changeToken = token;
+    S.indexedAt = Date.now();
+    S.indexing = false;
+    if (changed) {
+      apply({ folders: [...folders.values()], files: [...files.values()] });
+      render(true);
+    }
+    await saveIndex();
+  } catch (e) {
+    S.indexing = false;
+    if (e.gone) full = true;
+    else if (e instanceof drive.AuthError) { pendingSync = true; showLoginHint(); }
+    else console.warn(e);
+  } finally {
+    document.body.classList.remove('busy');
+    updateCount();
+  }
+  if (full) reindex(true);
 }
 
 // ---------------------------------------------------------------- Ordner wählen
@@ -738,7 +947,7 @@ async function doLogin() {
 }
 
 let started = false;
-let pendingReindex = false;
+let pendingSync = false;
 
 // Startet sofort aus dem Zwischenspeicher – auch ohne gültige Anmeldung
 async function startApp() {
@@ -753,25 +962,27 @@ async function startApp() {
   started = true;
   if (hasCache) {
     S.indexedAt = cached.at || 0;
+    S.changeToken = cached.ct || '';
     apply(cached);
     route();
-    if (Date.now() - S.indexedAt > REINDEX_AFTER_H * 3600_000) pendingReindex = true;
+    pendingSync = true; // Änderungen holen kostet nur eine kleine Anfrage
   } else {
     apply({ folders: [], files: [] });
     route();
-    pendingReindex = true;
+    pendingSync = true;
   }
   if (auth.getToken()) onToken();
-  else if (pendingReindex) showLoginHint();
+  // ohne gültige Anmeldung nur nachfragen, wenn der Stand schon etwas älter ist
+  else if (!S.files.length || Date.now() - S.indexedAt > REINDEX_AFTER_H * 3600_000) showLoginHint();
 }
 
 // Wird nach jeder (auch stillen) Anmeldung aufgerufen
 function onToken() {
   pumpThumbs();
   if (!localStorage.getItem('ba_email')) drive.whoami().then(auth.setHint).catch(() => {});
-  if (pendingReindex) {
-    pendingReindex = false;
-    reindex(S.files.length > 0);
+  if (pendingSync) {
+    pendingSync = false;
+    syncChanges();
   }
   syncFavs();
 }
@@ -852,6 +1063,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'f') { e.preventDefault(); openSearch(); return; }
   if (e.key === 'h') { document.body.classList.toggle('nohead'); return; }
+  if (e.key === ' ' || e.key === 'd') { e.preventDefault(); slideshow(); return; }
   if (e.key === '+') setRowH(30);
   if (e.key === '-') setRowH(-30);
 });
@@ -865,9 +1077,10 @@ document.querySelectorAll('#tabs a').forEach((a) => {
   };
 });
 $('#bsearch').onclick = openSearch;
+$('#bshow').onclick = slideshow;
 $('#brefresh').onclick = () => {
   if (auth.getToken() || DEMO) reindex(S.files.length > 0);
-  else { pendingReindex = true; showLoginHint(); }
+  else { pendingSync = true; showLoginHint(); }
 };
 $('#bfolder').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : chooseFolder());
 $('#blogout').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : logout());
@@ -882,6 +1095,7 @@ document.addEventListener('click', () => { $('#menu').hidden = true; });
 $('#menu').onclick = (e) => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   $('#menu').hidden = true;
+  if (a === 'show') slideshow();
   if (a === 'refresh') $('#brefresh').click();
   if (a === 'folder') $('#bfolder').click();
   if (a === 'logout') $('#blogout').click();

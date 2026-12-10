@@ -74,7 +74,10 @@ export async function getFolder(id) {
 
 // --- Verzeichnis einlesen ------------------------------------------------
 const FILE_FIELDS =
-  'id,name,mimeType,parents,createdTime,thumbnailLink,imageMediaMetadata(width,height,rotation,time)';
+  'id,name,mimeType,parents,createdTime,thumbnailLink,imageMediaMetadata(width,height,rotation,time),videoMediaMetadata(width,height,durationMillis)';
+const MEDIA = `(mimeType contains 'image/' or mimeType contains 'video/')`;
+export const isFolder = (f) => f.mimeType === FOLDER;
+export const isMedia = (f) => /^(image|video)\//.test(f.mimeType || '');
 
 function exifTime(s) {
   // "2019:07:14 18:22:05"
@@ -85,12 +88,15 @@ function exifTime(s) {
 }
 
 export function toFile(f) {
-  const md = f.imageMediaMetadata || {};
+  const video = f.mimeType?.startsWith('video/');
+  const md = (video ? f.videoMediaMetadata : f.imageMediaMetadata) || {};
   let w = md.width || 0, h = md.height || 0;
   if (md.rotation === 1 || md.rotation === 3) [w, h] = [h, w];
   let t = exifTime(md.time);
   if (Number.isNaN(t)) t = Date.parse(f.createdTime) || 0;
-  return { id: f.id, n: f.name, p: f.parents?.[0], t, w, h, th: f.thumbnailLink || '' };
+  const o = { id: f.id, n: f.name, p: f.parents?.[0], t, w, h, th: f.thumbnailLink || '' };
+  if (video) { o.v = 1; o.d = Math.round((+md.durationMillis || 0) / 1000); }
+  return o;
 }
 
 // Liest den Ordner rootId mit allen Unterordnern ein (Ebene für Ebene,
@@ -115,7 +121,7 @@ export async function indexTree(rootId, onBatch) {
         do {
           const d = await json(`${API}/files?${qs({
             ...ALL,
-            q: `(${ids.map((id) => `'${id}' in parents`).join(' or ')}) and trashed = false and (mimeType = '${FOLDER}' or mimeType contains 'image/')`,
+            q: `(${ids.map((id) => `'${id}' in parents`).join(' or ')}) and trashed = false and (mimeType = '${FOLDER}' or ${MEDIA})`,
             fields: `nextPageToken, files(${FILE_FIELDS})`,
             pageSize: 1000,
             pageToken,
@@ -141,6 +147,51 @@ export async function indexTree(rootId, onBatch) {
     level = next;
   }
   return { folders, files };
+}
+
+// --- Änderungen seit dem letzten Einlesen ---------------------------------
+export async function startToken() {
+  const d = await json(`${API}/changes/startPageToken?supportsAllDrives=true`);
+  return d.startPageToken;
+}
+
+// Liefert alle Änderungen seit token. Wirft {gone:true}, wenn der Token zu alt ist.
+export async function changesSince(token) {
+  const changes = [];
+  let pageToken = token;
+  for (;;) {
+    const r = await req(`${API}/changes?${qs({
+      ...ALL,
+      pageToken,
+      pageSize: 1000,
+      includeRemoved: 'true',
+      fields: `nextPageToken,newStartPageToken,changes(removed,fileId,file(${FILE_FIELDS},trashed))`,
+    })}`);
+    if (r.status === 404 || r.status === 410) throw Object.assign(new Error('Token abgelaufen'), { gone: true });
+    if (!r.ok) throw new Error(`Drive ${r.status}`);
+    const d = await r.json();
+    changes.push(...d.changes);
+    if (d.newStartPageToken) return { changes, token: d.newStartPageToken };
+    pageToken = d.nextPageToken;
+  }
+}
+
+// Frische Vorschaulinks für alle Bilder eines Ordners (eine Anfrage statt vieler)
+export async function folderThumbs(parentId) {
+  const out = new Map();
+  let pageToken;
+  do {
+    const d = await json(`${API}/files?${qs({
+      ...ALL,
+      q: `'${parentId}' in parents and trashed = false and ${MEDIA}`,
+      fields: 'nextPageToken, files(id,thumbnailLink)',
+      pageSize: 1000,
+      pageToken,
+    })}`);
+    for (const f of d.files) out.set(f.id, f.thumbnailLink || '');
+    pageToken = d.nextPageToken;
+  } while (pageToken);
+  return out;
 }
 
 // Frischer Vorschaulink für eine Datei (die Links laufen nach einigen Stunden ab)
