@@ -32,18 +32,20 @@ const plausible = (t) => {
   return y >= MIN_YEAR && t <= Date.now() + 86400000;
 };
 
-// te = Datum aus der Datei, tc = Hochladedatum, fy/fm = Jahr/Monat laut Ordner
+// te = Datum aus der Datei, tc = Hochladedatum, fy/fm = Jahr/Monat laut Ordner.
+// Ein echtes Kameradatum gewinnt (Ordner wie „Fotos 2013“ enthalten oft ältere Bilder).
+// Der Ordner greift nur, wenn das Datum unmöglich ist (Zukunft, vor 1950) oder nach
+// zurückgesetzter Kamera-Uhr aussieht (1./2. Januar eines ganz anderen Jahres).
 export function pickTime(te, tc, fy, fm) {
   const okE = plausible(te), okC = plausible(tc);
   if (fy == null) return okE ? te : okC ? tc : te || tc || 0;
-  const yearOf = (t) => new Date(t).getFullYear();
-  // Datei-Datum im Ordnerjahr oder knapp daneben (z. B. Silvesterfotos) bleibt
-  if (okE && Math.abs(yearOf(te) - fy) <= 1) return te;
-  if (!te && okC && yearOf(tc) === fy && (fm == null || new Date(tc).getMonth() === fm)) return tc;
-  // Datum passt nicht zum Ordner: Jahr (und ggf. Monat) vom Ordner, Tag und Uhrzeit aus der Datei
-  const src = te ? new Date(te) : null;
-  const month = fm ?? (src ? src.getMonth() : 0);
+  const e = te ? new Date(te) : null;
+  const reset = e && e.getMonth() === 0 && e.getDate() <= 2 && Math.abs(e.getFullYear() - fy) > 1;
+  if (okE && !reset) return te;
+  if (!te && okC) return tc;
+  // Jahr (und ggf. Monat) vom Ordner, Tag und Uhrzeit aus der Datei
+  const month = fm ?? (e && !reset ? e.getMonth() : 0);
   const days = new Date(fy, month + 1, 0).getDate();
-  const day = src && (fm == null || src.getMonth() === fm) ? Math.min(src.getDate(), days) : 1;
-  return new Date(fy, month, day, src ? src.getHours() : 12, src ? src.getMinutes() : 0).getTime();
+  const day = e && !reset && (fm == null || e.getMonth() === fm) ? Math.min(e.getDate(), days) : 1;
+  return new Date(fy, month, day, e ? e.getHours() : 12, e ? e.getMinutes() : 0).getTime();
 }
