@@ -92,9 +92,10 @@ export function toFile(f) {
   const md = (video ? f.videoMediaMetadata : f.imageMediaMetadata) || {};
   let w = md.width || 0, h = md.height || 0;
   if (md.rotation === 1 || md.rotation === 3) [w, h] = [h, w];
-  let t = exifTime(md.time);
-  if (Number.isNaN(t)) t = Date.parse(f.createdTime) || 0;
-  const o = { id: f.id, n: f.name, p: f.parents?.[0], t, w, h, th: f.thumbnailLink || '' };
+  const te = exifTime(md.time);
+  const tc = Date.parse(f.createdTime) || 0;
+  // t wird später mit dem Ordner abgeglichen (siehe dates.js)
+  const o = { id: f.id, n: f.name, p: f.parents?.[0], t: Number.isNaN(te) ? tc : te, te: Number.isNaN(te) ? 0 : te, tc, w, h, th: f.thumbnailLink || '' };
   if (video) { o.v = 1; o.d = Math.round((+md.durationMillis || 0) / 1000); }
   return o;
 }

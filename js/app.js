@@ -6,6 +6,7 @@ import { Grid } from './grid.js';
 import { Viewer } from './viewer.js';
 import { demoIndex, demoThumb } from './demo.js';
 import { parseDate } from './datesearch.js';
+import { folderDate, pickTime } from './dates.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -64,6 +65,11 @@ function apply(data) {
   while (stack.length) {
     const f = stack.pop();
     order.push(f);
+    // Jahr/Monat laut Ordnerpfad (tiefster Ordner mit Jahreszahl gewinnt)
+    const own = folderDate(f.n);
+    const par = f.p ? F.get(f.p) : null;
+    if (own.y != null) { f.fy = own.y; f.fm = own.m; }
+    else { f.fy = par?.fy ?? null; f.fm = own.m ?? par?.fm ?? null; }
     f.kids.sort((a, b) => a.n.localeCompare(b.n, 'de', { numeric: true }));
     for (const k of f.kids) stack.push(k);
   }
@@ -72,7 +78,12 @@ function apply(data) {
     for (const id of [...F.keys()]) if (!reach.has(id)) F.delete(id);
   }
   const files = data.files.filter((f) => F.has(f.p));
-  for (const f of files) F.get(f.p).own.push(f);
+  for (const f of files) {
+    const fo = F.get(f.p);
+    if (f.te === undefined) { f.te = f.t; f.tc = 0; } // älterer Zwischenspeicher
+    f.t = pickTime(f.te, f.tc, fo.fy, fo.fm);
+    fo.own.push(f);
+  }
 
   // Anzahl (mit Unterordnern) und Titelbild je Ordner, von unten nach oben
   for (let i = order.length - 1; i >= 0; i--) {
@@ -762,7 +773,7 @@ function saveIndex() {
   if (DEMO || !S.rootId) return;
   const folders = [];
   for (const f of S.folders.values()) if (f.id !== S.rootId) folders.push({ id: f.id, n: f.n, p: f.p });
-  const files = S.files.map(({ id, n, p, t, w, h, th, v, d }) => ({ id, n, p, t, w, h, th, v, d }));
+  const files = S.files.map(({ id, n, p, t, te, tc, w, h, th, v, d }) => ({ id, n, p, t, te, tc, w, h, th, v, d }));
   // als Text speichern: lädt auf alten Handys deutlich schneller als viele Einzelobjekte
   return store.set('index', JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, ct: S.changeToken, folders, files })).catch(() => {});
 }
