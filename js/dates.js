@@ -42,7 +42,8 @@ export function pickTime(te, tc, fy, fm) {
   const e = te ? new Date(te) : null;
   const reset = e && e.getMonth() === 0 && e.getDate() <= 2 && Math.abs(e.getFullYear() - fy) > 1;
   if (okE && !reset) return te;
-  if (!te && okC) return tc;
+  // ohne Kameradatum: Hochladedatum nur, wenn es zum Ordnerjahr passt
+  if (!te && okC && Math.abs(new Date(tc).getFullYear() - fy) <= 1) return tc;
   // Jahr (und ggf. Monat) vom Ordner, Tag und Uhrzeit aus der Datei
   const month = fm ?? (e && !reset ? e.getMonth() : 0);
   const days = new Date(fy, month + 1, 0).getDate();
