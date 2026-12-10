@@ -250,7 +250,12 @@ export class Grid {
       } else {
         n.className = 'fc';
         n.innerHTML = '<div class="fi"><img referrerpolicy="no-referrer" decoding="async" alt=""></div><div class="fn"><span class="a"></span><span class="b"></span></div>';
-        n.querySelector('img').onerror = function () { this.style.visibility = 'hidden'; };
+        const im = n.querySelector('img');
+        // abgelaufener Link beim Ordner-Titelbild: verstecken und Link erneuern lassen
+        im.onerror = () => {
+          im.style.visibility = 'hidden';
+          if (im._cover) this.o.onError?.(im._cover, () => { im.dataset.s = ''; n._src = null; this.render(); });
+        };
       }
     }
     this.el.appendChild(n);
@@ -330,6 +335,10 @@ export class Grid {
           `<div class="st"><b></b><span></span></div></div>`).join('');
         this.strips[r.si].forEach((c, i) => {
           const el = n.children[i];
+          const im = el.querySelector('img');
+          im.style.visibility = 'hidden';
+          im.onload = () => { im.style.visibility = ''; };
+          im.onerror = () => this.o.onError?.(c.cover, () => { n._k = null; this.render(); });
           el.querySelector('b').textContent = c.title;
           el.querySelector('span').textContent = c.sub;
         });
@@ -350,6 +359,7 @@ export class Grid {
           }
           if (load && n._src === null) {
             const img = n.querySelector('img');
+            img._cover = fo.cover;
             const src = fo.cover ? this.o.thumbUrl(fo.cover, this.thumbSize(r.cw, r.cw * 0.72)) : '';
             n._src = src;
             if (img.dataset.s !== src) {
@@ -421,7 +431,11 @@ export class Grid {
 
   // Bildquellen neu berechnen (z. B. nach frischen Vorschaulinks)
   reload() {
-    for (const [, n] of this.nodes) { n._done = false; if (n._src !== undefined) n._src = null; }
+    for (const [key, n] of this.nodes) {
+      n._done = false;
+      if (n._src !== undefined) n._src = null;
+      if (key[0] === 's') n._k = null;
+    }
     this.render();
   }
 

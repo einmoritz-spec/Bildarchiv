@@ -1174,7 +1174,13 @@ async function boot() {
 }
 
 if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Neue Version sofort übernehmen: einmal neu laden, sobald der neue Hintergrunddienst bereit ist
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 }
 
 boot();

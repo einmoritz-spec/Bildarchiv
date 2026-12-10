@@ -1,5 +1,5 @@
 // Speichert nur die App selbst zwischen (keine Bilder, keine Drive-Daten).
-const V = 'ba-v7';
+const V = 'ba-v8';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/auth.js', 'js/config.js', 'js/drive.js',
   'js/grid.js', 'js/viewer.js', 'js/store.js', 'js/demo.js', 'js/datesearch.js', 'js/dates.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 
@@ -15,7 +15,8 @@ self.addEventListener('fetch', (e) => {
   if (u.origin !== location.origin || e.request.method !== 'GET') return;
   // Netz zuerst, damit Updates sofort ankommen; offline aus dem Zwischenspeicher
   e.respondWith(
-    fetch(e.request).then((r) => {
+    // immer beim Server nachfragen (sonst hält der Browser alte Dateien bis zu 10 Minuten)
+    fetch(e.request, { cache: 'no-cache' }).then((r) => {
       const copy = r.clone();
       caches.open(V).then((c) => c.put(e.request, copy));
       return r;
