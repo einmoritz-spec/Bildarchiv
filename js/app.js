@@ -998,6 +998,33 @@ function onToken() {
   syncFavs();
 }
 
+// Beim Zurückholen der App (Handy: lag im Hintergrund) und um Mitternacht:
+// „An diesem Tag“ auf das heutige Datum umstellen und Änderungen holen
+const SYNC_AFTER_MIN = 5;
+let shownDay = new Date().toDateString();
+function checkDay() {
+  const d = new Date().toDateString();
+  if (d === shownDay) return;
+  shownDay = d;
+  S.otd = null;
+  if (S.tab === 'zeit' && (started || DEMO)) render(true);
+}
+function onResume() {
+  if (document.visibilityState !== 'visible') return;
+  checkDay();
+  if (DEMO || !started || S.indexing) return;
+  if (Date.now() - S.indexedAt < SYNC_AFTER_MIN * 60_000) return;
+  if (auth.getToken()) syncChanges(); else pendingSync = true;
+}
+document.addEventListener('visibilitychange', onResume);
+window.addEventListener('pageshow', onResume);
+window.addEventListener('focus', onResume);
+(function atMidnight() {
+  const n = new Date();
+  const next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 5);
+  setTimeout(() => { checkDay(); atMidnight(); }, next - n);
+})();
+
 // Abgelaufene Anmeldung still beim nächsten Tippen erneuern (Google erlaubt das
 // Anmeldefenster nur nach einer Berührung). Ist man bei Google angemeldet, schließt
 // es sich von selbst wieder.
