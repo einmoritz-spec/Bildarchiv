@@ -1207,7 +1207,19 @@ if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (hadController && !reloaded) { reloaded = true; location.reload(); }
   });
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => {
+    r.update();
+    // Liegt die App lange im Hintergrund (Handy), wird sie nie neu gestartet –
+    // daher auch beim Zurückholen nach einer neuen Version fragen
+    let last = Date.now();
+    const check = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return;
+      last = Date.now();
+      r.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+  }).catch(() => {});
 }
 
 boot();
