@@ -248,20 +248,6 @@ body.scrub #scrubber { display: block; }
 .vn i { font-style: normal; font-weight: 400; opacity: .55; transition: transform .15s, opacity .15s; }
 .vn:hover i { opacity: .9; transform: translateX(2px); }
 .vd { font-size: 13.5px; color: #b4b5ba; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Als Erinnerung geöffnet: Knöpfe oben, Anlass groß unten */
-#viewer.mem .vbar { pointer-events: none; }
-#viewer.mem .vtools { flex: 1; pointer-events: auto; }
-#viewer.mem .vx { order: -1; margin-right: auto; }
-#viewer.mem .vinfo {
-  position: fixed; left: 0; right: 0; bottom: 0; padding: 90px 28px calc(34px + env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, rgba(0,0,0,.55) 45%, rgba(0,0,0,.8)); pointer-events: none;
-}
-#viewer.mem .vinfo > * { pointer-events: auto; }
-#viewer.mem .vo { display: block; font-size: 13px; font-weight: 600; letter-spacing: 1.4px; text-transform: uppercase; color: #ffcf7a; }
-#viewer.mem .vo:empty { display: none; }
-#viewer.mem .vn { font-size: 34px; font-weight: 700; letter-spacing: -.6px; margin-top: 4px; gap: 10px; }
-#viewer.mem .vn i { font-weight: 300; font-size: 28px; }
-#viewer.mem .vd { font-size: 17px; color: #d0d1d5; margin-top: 4px; }
 .vtools { display: flex; align-items: center; gap: 2px; }
 .vc { font-size: 11.5px; color: #9a9ca2; margin-right: 10px; }
 .vtools .ib { color: #ddd; }
@@ -504,11 +490,6 @@ body.family #viewer .vext { display: none !important; }
   .vn { font-size: 19px; }
   .vd { font-size: 13px; }
   #viewer:not(.mem) .vshow { display: none; }
-  #viewer.mem .vbar { padding-left: 4px; }
-  #viewer.mem .vinfo { padding: 80px 22px calc(30px + env(safe-area-inset-bottom)); }
-  #viewer.mem .vn { font-size: 29px; }
-  #viewer.mem .vn i { font-size: 25px; }
-  #viewer.mem .vd { font-size: 16px; }
 
   /* Suche ohne Unschärfe (zu teuer für alte Handys) */
   #search { backdrop-filter: none; background: var(--panel); }
@@ -531,4 +512,64 @@ body.family #viewer .vext { display: none !important; }
 @media (max-width: 345px) {
   .logo { display: none; }
   #top { padding-left: 4px; }
+}
+
+/* ---------------------------------------------------------------- Rückblick (wie Geschichten) */
+.sbg, .sbars, .sx, .sbot { display: none; }
+#viewer.story .vbar, #viewer.story .vplay span { display: none; }
+#viewer.story .sbg { display: block; object-fit: cover; filter: blur(32px) brightness(.45) saturate(1.2); transform: scale(1.15); }
+#viewer.story .stage img { transform-origin: 50% 50%; }
+#viewer.story.sfill .stage img { object-fit: cover; }
+.sinfo .vn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.12; }
+.sinfo .vn span { display: inline; white-space: normal; }
+.sinfo .vn i { display: inline; margin-left: 6px; }
+#viewer.story.srun .stage img { animation: kb var(--ms, 6500ms) linear forwards; }
+#viewer.story.spaused .stage img, #viewer.story.spaused .sbars .now i { animation-play-state: paused; }
+@keyframes kb { from { transform: scale(1); } to { transform: scale(1.06); } }
+
+#viewer.story .sbars { display: flex; gap: 4px; position: absolute; z-index: 3; left: 14px; right: 14px; top: calc(12px + env(safe-area-inset-top)); --ms: 6500ms; }
+.sbars span { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.32); overflow: hidden; }
+.sbars span.more { flex: .45; opacity: .5; }
+.sbars i { display: block; height: 100%; width: 0; background: #fff; border-radius: inherit; }
+.sbars .done i { width: 100%; }
+#viewer.srun .sbars .now i { animation: sfill var(--ms) linear forwards; }
+@keyframes sfill { to { width: 100%; } }
+
+.sx, .sb { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: rgba(30,30,32,.55); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); transition: background .15s, transform .1s; }
+.sx:active, .sb:active { transform: scale(.94); }
+@media (hover: hover) { .sx:hover, .sb:hover { background: rgba(60,60,64,.7); } }
+.sx svg, .sb svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#viewer.story .sx { display: grid; position: absolute; z-index: 3; left: 14px; top: calc(30px + env(safe-area-inset-top)); }
+.sb.vfav.on { color: var(--fav); }
+.sb.vfav.on svg { fill: var(--fav); stroke: var(--fav); }
+
+#viewer.story .sbot { display: flex; align-items: flex-end; gap: 14px; position: absolute; z-index: 3; left: 0; right: 0; bottom: 0;
+  padding: 120px 16px calc(22px + env(safe-area-inset-bottom)) 22px; pointer-events: none; }
+#viewer.story .sbot::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(transparent, rgba(0,0,0,.45) 40%, rgba(0,0,0,.8));
+  opacity: 0; transition: opacity .25s; }
+.sbtns { display: flex; gap: 10px; flex: none; pointer-events: auto; }
+.sinfo { flex: 1; min-width: 0; opacity: 0; transform: translateY(6px); transition: opacity .25s, transform .25s; pointer-events: none; }
+#viewer.spaused .sbot::before { opacity: 1; }
+#viewer.spaused .sinfo { opacity: 1; transform: none; pointer-events: auto; }
+.sinfo .vo { display: block; font-size: 12px; font-weight: 600; letter-spacing: 1.3px; text-transform: uppercase; color: #ffcf7a; }
+.sinfo .vo:empty { display: none; }
+.sinfo .vn { font-size: 26px; font-weight: 700; letter-spacing: -.4px; margin-top: 4px; }
+.sinfo .vn i { font-size: 22px; font-weight: 300; }
+.sinfo .vd { font-size: 14.5px; color: #d0d1d5; margin-top: 2px; }
+@media (min-width: 761px) {
+  #viewer.story .sbars { left: 50%; right: auto; width: min(640px, 70vw); transform: translateX(-50%); top: 16px; }
+  #viewer.story .sx { left: 22px; top: 22px; }
+  #viewer.story .sbot { padding: 140px 26px 28px 32px; }
+  .sinfo .vn { font-size: 34px; }
+  .sinfo .vn i { font-size: 28px; }
+  .sinfo .vd { font-size: 17px; }
+}
+@media (max-width: 760px) {
+  .sb { width: 46px; height: 46px; }
+  .sbtns { gap: 8px; }
+  #viewer.story .sbot { padding-left: 20px; padding-right: 14px; gap: 10px; }
+  .sinfo .vn { font-size: 23px; }
+  .sinfo .vn i { font-size: 20px; }
+  .sinfo .vd { font-size: 14px; }
 }

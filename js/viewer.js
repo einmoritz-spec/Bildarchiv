@@ -12,6 +12,8 @@ const ICON = {
   play: '<svg viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5z"/></svg>',
 };
 const SHOW_MS = 5000;
+const STORY_MS = 6500;   // Rückblick: so lange bleibt ein Bild stehen
+const STORY_BARS = 10;   // mehr Striche zeigt die Leiste oben nie
 const dur = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 const fmtDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -40,6 +42,7 @@ export class Viewer {
     this.list = [];
     this.i = 0;
     root.innerHTML = `
+      <img class="sbg" alt="" referrerpolicy="no-referrer">
       <div class="stage"><img class="lo" alt="" referrerpolicy="no-referrer"><img class="hi" alt="" referrerpolicy="no-referrer"></div>
       <button class="vplay" aria-label="Video abspielen">${ICON.play}<span></span></button>
       <div class="vframe"></div>
@@ -56,6 +59,16 @@ export class Viewer {
           <a class="ib vext" target="_blank" rel="noopener" data-tip="In Drive öffnen">${ICON.ext}</a>
           <button class="ib vx" data-tip="Schließen (Esc)">${ICON.close}</button>
         </div>
+      </div>
+      <div class="sbars"></div>
+      <button class="sx" aria-label="Schließen">${ICON.close}</button>
+      <div class="sbot">
+        <div class="sinfo"><div class="vo"></div><a class="vn" href="#"><span></span><i>›</i></a><div class="vd"></div></div>
+        <div class="sbtns">
+          <button class="sb sshare" aria-label="Teilen">${ICON.share}</button>
+          <button class="sb sdl" aria-label="Herunterladen">${ICON.down}</button>
+          <button class="sb vfav" aria-label="Favorit">${ICON.fav}</button>
+        </div>
       </div>`;
     this.stage = root.querySelector('.stage');
     this.lo = root.querySelector('.lo');
@@ -65,7 +78,14 @@ export class Viewer {
     root.querySelector('.p').onclick = () => this.go(-1);
     root.querySelector('.n').onclick = () => this.go(1);
     root.querySelector('.vx').onclick = () => this.close();
-    root.querySelector('.vfav').onclick = () => this.toggleFav();
+    root.querySelectorAll('.vfav').forEach((b) => { b.onclick = () => this.toggleFav(); });
+    root.querySelector('.sx').onclick = () => this.close();
+    root.querySelector('.sshare').onclick = () => { this.pause(true); this.o.share(this.cur()); };
+    root.querySelector('.sdl').onclick = () => { this.pause(true); this.o.download(this.cur()); };
+    this.sbg = root.querySelector('.sbg');
+    this.bars = root.querySelector('.sbars');
+    this.bars.addEventListener('animationend', () => { if (this.story && !this.paused) this.storyNext(); });
+    this.hi.addEventListener('load', () => this.storyGo());
     root.querySelector('.vdl').onclick = () => this.o.download(this.cur());
     root.querySelector('.vshare').onclick = () => this.o.share(this.cur());
     root.querySelector('.vshow').onclick = () => (this.playing ? this.stopShow() : this.startShow());
@@ -73,10 +93,12 @@ export class Viewer {
     document.addEventListener('visibilitychange', () => {
       if (this.playing && document.visibilityState === 'visible') this.lockScreen();
     });
-    root.querySelector('.vn').onclick = (e) => {
-      e.preventDefault();
-      this.o.onFolder(this.cur());
-    };
+    root.querySelectorAll('.vn').forEach((a) => {
+      a.onclick = (e) => {
+        e.preventDefault();
+        this.o.onFolder(this.cur());
+      };
+    });
 
     this.gestures();
 
@@ -112,7 +134,7 @@ export class Viewer {
     };
     const r = this.root;
     r.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.vbar,.nav,.vplay')) return;
+      if (e.target.closest('.vbar,.nav,.vplay,.sbot,.sx')) return;
       if (this.playing) { this.stopShow(); return; }
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (P.size === 1) { start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y, t: Date.now() }; moved = false; }
@@ -160,7 +182,8 @@ export class Viewer {
         } else {
           lastTap = now;
           // einfacher Tipp: Leiste ein-/ausblenden
-          setTimeout(() => { if (lastTap === now) this.root.classList.toggle('idle'); }, 300);
+          // Rückblick: Tippen hält an bzw. läuft weiter
+          setTimeout(() => { if (lastTap === now) { if (this.story) this.pause(!this.paused); else this.root.classList.toggle('idle'); } }, 300);
         }
       }
       start = null;
@@ -192,7 +215,11 @@ export class Viewer {
   open(list, i, mem = false) {
     this.list = list;
     this.i = i;
-    this.root.classList.toggle('mem', !!mem);
+    this.story = !!mem;
+    this.paused = false;
+    this.root.classList.toggle('story', this.story);
+    this.root.classList.remove('spaused');
+    if (this.story) this.lockScreen();
     this.root.hidden = false;
     document.body.classList.add('viewing');
     this.root.classList.remove('idle');
@@ -203,6 +230,8 @@ export class Viewer {
   close() {
     if (this.root.hidden) return;
     this.stopShow();
+    if (this.story) { this.story = false; this.lock?.release?.().catch(() => {}); this.lock = null; }
+    this.sbg.removeAttribute('src');
     this.stopVideo();
     this.root.hidden = true;
     document.body.classList.remove('viewing');
@@ -218,6 +247,44 @@ export class Viewer {
     this.i = j;
     this.show();
     if (this.playing) this.tick();
+  }
+
+  // ---- Rückblick (wie Geschichten): Striche oben, läuft von selbst weiter
+  // Höchstens STORY_BARS Striche; bei mehr Bildern wandert der Ausschnitt mit,
+  // ein blasser Strich am Rand zeigt, dass es dort weitergeht.
+  storyBars() {
+    const n = this.list.length, w = Math.min(n, STORY_BARS);
+    const a = Math.max(0, Math.min(this.i - Math.floor(w / 2) + 1, n - w));
+    let h = '';
+    for (let k = a; k < a + w; k++) {
+      const more = (k === a && a > 0) || (k === a + w - 1 && a + w < n);
+      h += `<span class="${k < this.i ? 'done' : k === this.i ? 'now' : ''}${more ? ' more' : ''}"><i></i></span>`;
+    }
+    this.bars.innerHTML = h;
+    this.bars.style.setProperty('--ms', STORY_MS + 'ms');
+    this.started = false;
+    this.root.classList.remove('srun');
+    clearTimeout(this.storyT);
+    // Bild ist schon da (Zwischenspeicher) oder lädt zu lange: trotzdem loslaufen
+    if (this.hi.complete && this.hi.naturalWidth) this.storyGo();
+    else this.storyT = setTimeout(() => this.storyGo(), 2500);
+  }
+  // Zeit läuft erst, wenn das Bild zu sehen ist; Videos bleiben stehen
+  storyGo() {
+    if (!this.story || this.started || this.cur()?.v) return;
+    this.started = true;
+    clearTimeout(this.storyT);
+    void this.root.offsetWidth;
+    this.root.classList.add('srun');
+  }
+  storyNext() {
+    if (this.i < this.list.length - 1) this.go(1);
+    else this.pause(true); // am Ende stehen bleiben und die Infos zeigen
+  }
+  pause(on) {
+    if (!this.story) return;
+    this.paused = on;
+    this.root.classList.toggle('spaused', on);
   }
 
   // ---- Diashow
@@ -315,19 +382,28 @@ export class Viewer {
     this.tried = false;
     if (this.blobUrl) { URL.revokeObjectURL(this.blobUrl); this.blobUrl = null; }
     this.lo.src = this.o.thumbUrl(it, 400);
+    if (this.story) {
+      this.sbg.src = this.lo.src;
+      // Bild ähnlich geformt wie der Bildschirm: ganz ausfüllen (wenig abgeschnitten), sonst mit unscharfem Hintergrund
+      const ar = it.w && it.h ? it.w / it.h : 0, sr = innerWidth / innerHeight;
+      this.root.classList.toggle('sfill', !!ar && Math.max(ar, sr) / Math.min(ar, sr) < 1.3);
+    }
     this.hi.classList.remove('ok');
     this.hi.src = this.o.thumbUrl(it, this.bigSize());
     const q = (s) => this.root.querySelector(s);
-    q('.vn span').textContent = this.o.title(it);
-    q('.vn').title = `${it.n}\n${this.o.folderPath(it)}`;
-    q('.vd').textContent = when(it.t);
-    q('.vo').textContent = it.t ? ago(it.t) : '';
+    const all = (s, f) => this.root.querySelectorAll(s).forEach(f);
+    all('.vn span', (e) => { e.textContent = this.o.title(it); });
+    all('.vn', (e) => { e.title = `${it.n}\n${this.o.folderPath(it)}`; });
+    all('.vd', (e) => { e.textContent = when(it.t); });
+    if (innerWidth < 761) this.root.querySelector('.sinfo .vd').textContent = when(it.t).replace(/ Uhr$/, '');
+    all('.vo', (e) => { e.textContent = it.t ? ago(it.t) : ''; });
     q('.vc').textContent = `${(this.i + 1).toLocaleString('de-DE')} / ${this.list.length.toLocaleString('de-DE')}`;
     q('.vext').href = `https://drive.google.com/file/d/${it.id}/view`;
-    q('.vfav').classList.toggle('on', this.o.isFav(it.id));
+    all('.vfav', (e) => e.classList.toggle('on', this.o.isFav(it.id)));
     q('.p').style.visibility = this.i > 0 ? '' : 'hidden';
     q('.n').style.visibility = this.i < this.list.length - 1 ? '' : 'hidden';
     // Nachbarn vorladen
+    if (this.story) this.storyBars();
     for (const d of innerWidth < 760 ? [1, -1] : [1, -1, 2]) {
       const n = this.list[this.i + d];
       if (n) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = this.o.thumbUrl(n, this.bigSize()); }
@@ -350,7 +426,8 @@ export class Viewer {
   toggleFav() {
     const it = this.cur();
     this.o.onFav(it);
-    this.root.querySelector('.vfav').classList.toggle('on', this.o.isFav(it.id));
+    const on = this.o.isFav(it.id);
+    this.root.querySelectorAll('.vfav').forEach((b) => b.classList.toggle('on', on));
   }
 
   key(e) {
@@ -358,6 +435,7 @@ export class Viewer {
     else if (e.key === 'ArrowLeft') this.go(-1);
     else if (e.key === 'Escape') this.close();
     else if (e.key === 's' || e.key === 'S') this.toggleFav();
+    else if (e.key === ' ' && this.story) this.pause(!this.paused);
     else if (e.key === ' ') this.playing ? this.stopShow() : this.startShow();
     else return false;
     return true;
