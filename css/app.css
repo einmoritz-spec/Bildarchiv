@@ -302,10 +302,11 @@ body.scrub #scrubber { display: block; }
 /* Freischalt-Code auf neuen Geräten */
 #pair { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .pl { font-size: 15px; color: var(--mute); }
-#paircode { display: flex; gap: 10px; }
+#paircode { display: flex; gap: 7px; }
+#paircode span:nth-child(4) { margin-left: 10px; }
 #paircode span {
-  width: 62px; height: 78px; display: grid; place-items: center; border-radius: 14px; background: var(--bar);
-  font-size: 44px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text);
+  width: 50px; height: 66px; display: grid; place-items: center; border-radius: 12px; background: var(--bar);
+  font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text);
 }
 .ps { font-size: 14px; color: var(--dim); }
 #paired { display: none; flex-direction: column; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; color: var(--acc); }
@@ -325,11 +326,12 @@ body.family #loginbtn { display: none; }
 .fsetup { display: flex; flex-direction: column; gap: 10px; }
 .fbody input { height: 44px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 0 12px; font: inherit; font-size: 16px; outline: 0; min-width: 0; }
 .fbody input:focus { border-color: var(--acc); }
-.fadd { display: flex; gap: 8px; }
-#fcode { width: 92px; flex: none; text-align: center; font-size: 22px; font-weight: 600; letter-spacing: 4px; font-variant-numeric: tabular-nums; }
+.fadd { display: flex; flex-wrap: wrap; gap: 8px; }
+#fcode { width: 150px; flex: none; text-align: center; font-size: 21px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; font-variant-numeric: tabular-nums; }
 #fcode::placeholder { letter-spacing: 0; font-size: 16px; font-weight: 400; }
-#fwho { flex: 1; }
-.fadd .fbtn { padding: 0 16px; }
+#fwho { flex: 1 1 100px; }
+.fadd .fbtn { padding: 0 16px; height: 44px; }
+@media (max-width: 460px) { #fcode { flex: 1 1 100%; width: auto; } .fadd .fbtn { flex: 1 1 100%; } }
 .ferr { color: #e07a6a; font-size: 13px; min-height: 18px; }
 .fokmsg { color: var(--acc); font-weight: 600; }
 .flist { display: flex; flex-direction: column; }
@@ -397,7 +399,7 @@ body.family #viewer .vext { display: none !important; }
   #tabs a { height: 44px; line-height: 44px; }
   .fpanel { width: 100%; max-height: none; height: 100%; border-radius: 0; }
   .chead { padding-top: calc(10px + env(safe-area-inset-top)); }
-  #paircode span { width: 58px; height: 74px; font-size: 40px; }
+  #paircode span { width: 44px; height: 60px; font-size: 30px; }
 
   /* Unterleiste: Jahre stehen am rechten Rand, Ordner zeigen Name + zurück */
   body[data-tab="zeit"] #subitems { display: none; }

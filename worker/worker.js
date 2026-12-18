@@ -1,6 +1,6 @@
 // Schlüssel-Dienst fürs Bildarchiv (Cloudflare Worker + D1).
 // Hält den dauerhaften Google-Zugang von Moritz und gibt freigeschalteten Geräten
-// kurzlebige Zugangsschlüssel. Geräte werden per 4-stelligem Code gekoppelt und
+// kurzlebige Zugangsschlüssel. Geräte werden per 6-stelligem Code gekoppelt und
 // können einzeln gesperrt werden. Außerdem: Vorschaubilder und Videos ohne Google-Konto.
 
 const CLIENT_ID = '434103815158-4erpukhe9vehr6sq4rm34ignkea4srgj.apps.googleusercontent.com';
@@ -8,6 +8,7 @@ const ORIGINS = ['https://einmoritz-spec.github.io', 'http://localhost:8000', 'h
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const GTOKEN = 'https://oauth2.googleapis.com/token';
 const PAIR_MS = 15 * 60_000;
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 const enc = new TextEncoder();
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -153,8 +154,8 @@ async function pairStart(env) {
   const now = Date.now();
   await env.DB.prepare('DELETE FROM pairs WHERE created < ?').bind(now - PAIR_MS).run();
   for (let i = 0; i < 20; i++) {
-    const n = crypto.getRandomValues(new Uint32Array(1))[0] % 9000 + 1000;
-    const code = String(n);
+    // 6 Zeichen ohne Verwechslungsgefahr (kein 0/O, 1/I/L)
+    const code = [...crypto.getRandomValues(new Uint32Array(6))].map((x) => ABC[x % ABC.length]).join('');
     const used = await env.DB.prepare('SELECT 1 FROM pairs WHERE code = ?').bind(code).first();
     if (used) continue;
     const id = rand(18);
@@ -177,7 +178,7 @@ async function pairApprove(req, env) {
   await admin(req, env);
   const { code, name } = await req.json();
   const p = await env.DB.prepare('SELECT * FROM pairs WHERE code = ? AND created > ? AND dkey IS NULL')
-    .bind(String(code || '').replace(/\D/g, ''), Date.now() - PAIR_MS).first();
+    .bind(String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), Date.now() - PAIR_MS).first();
   if (!p) throw fail(404, 'Code nicht gefunden');
   const nm = String(name || '').trim() || 'Familie';
   const dev = await newDevice(env, nm, false);

@@ -19,7 +19,7 @@ export function pairScreen(onDone) {
   box.classList.remove('paired');
   $('#iosadd').hidden = !(ios() && !standalone());
   const show = (c) => { codeEl.innerHTML = [...c].map((d) => `<span>${d}</span>`).join(''); };
-  show('····');
+  show('······');
   const alive = () => run === pairRun && !box.hidden;
 
   (async () => {
@@ -119,7 +119,7 @@ async function adminView(opts) {
   const body = $('#family .fbody');
   body.innerHTML = `
     <form class="fadd" id="fadd" autocomplete="off">
-      <input id="fcode" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Code">
+      <input id="fcode" maxlength="6" placeholder="Code" autocapitalize="characters" autocorrect="off" spellcheck="false">
       <input id="fwho" placeholder="Name" list="fnames">
       <datalist id="fnames"><option value="Oma"><option value="Mama"><option value="Papa"></datalist>
       <button class="fbtn" id="fok">Freischalten</button>
@@ -127,11 +127,11 @@ async function adminView(opts) {
     <div class="ferr" id="ferr"></div>
     <div class="flist" id="flist"><div class="chl">…</div></div>`;
   const err = $('#ferr');
-  $('#fcode').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
+  $('#fcode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); });
   $('#fadd').onsubmit = async (e) => {
     e.preventDefault();
     const code = $('#fcode').value;
-    if (code.length !== 4) { err.textContent = 'Der Code hat 4 Ziffern'; $('#fcode').focus(); return; }
+    if (code.length !== 6) { err.textContent = 'Der Code hat 6 Zeichen'; $('#fcode').focus(); return; }
     $('#fok').disabled = true;
     err.textContent = '';
     try {
