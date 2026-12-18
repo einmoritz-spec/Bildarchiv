@@ -2,7 +2,7 @@
 // Hält den dauerhaften Google-Zugang von Moritz und gibt freigeschalteten Geräten
 // Zugangsschlüssel. Geräte werden per 6-stelligem Code gekoppelt und können einzeln
 // entfernt werden. Familiengeräte bekommen nie einen Google-Schlüssel: Verzeichnis,
-// Änderungen, Vorschaubilder, Videos und Favoriten laufen über diesen Dienst, und er
+// Änderungen, Vorschaubilder, Videos und die eigenen Favoriten je Gerät laufen über diesen Dienst, und er
 // gibt nur Dateien aus Ordnern des Bildarchivs heraus (Liste in der Tabelle folders).
 
 const CLIENT_ID = '26982013124-hfsurr47q7lcvaijvnn1abjhcoij2q2o.apps.googleusercontent.com';
@@ -30,7 +30,7 @@ function cors(origin) {
   if (!ORIGINS.includes(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-At',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-At, X-Device',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
     'Access-Control-Max-Age': '86400',
@@ -150,6 +150,7 @@ async function token(req, env) {
     admin: !!d.admin,
     media: `${d.id}.${await hmac(c.media, d.id)}`,
     idxAt: +c.idx_at || 0,
+    hideAt: d.admin ? 0 : (await hiddenOf(env, d.id)).at,
   };
   // nur Moritz' eigene Geräte bekommen einen Google-Schlüssel
   if (d.admin) {
@@ -191,6 +192,8 @@ async function pairApprove(req, env) {
   if (!p) throw fail(404, 'Code nicht gefunden');
   const nm = String(name || '').trim() || 'Familie';
   const dev = await newDevice(env, nm, false);
+  // erst die Einstellung übernehmen, dann den Schlüssel herausgeben
+  await inheritHide(env, dev.id, nm);
   await env.DB.prepare('UPDATE pairs SET dkey = ?, name = ? WHERE id = ?').bind(dev.key, nm, p.id).run();
   return { ok: true };
 }
@@ -213,6 +216,14 @@ async function remove(req, env) {
   const { id } = await req.json();
   if (id === me.id) throw fail(400, 'Das eigene Gerät kann nicht entfernt werden');
   await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(String(id || '')).run();
+  await favDb(env);
+  await hideDb(env);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM favs WHERE device = ?').bind(String(id || '')),
+    env.DB.prepare('DELETE FROM hides WHERE device = ?').bind(String(id || '')),
+  ]);
+  await env.IDX.delete('index:' + String(id || ''));
+  memo.delete('h:' + id);
   memo.delete('dev:' + id);
   return { ok: true };
 }
@@ -229,6 +240,59 @@ async function setRoot(req, env) {
   const { rootId, rootName } = await req.json();
   if (!rootId) throw fail(400, 'Ordner fehlt');
   await setCfg(env, { rootId, rootName: rootName || '' });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- Ausgeblendete Ordner je Gerät
+// Moritz legt pro Person fest, welche Ordner sie nicht sieht. ids = gewählte Ordner,
+// all = dieselben samt aller Unterordner (das prüft der Dienst bei jedem Bild).
+let hideTable = false;
+async function hideDb(env) {
+  if (hideTable) return;
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS hides (device TEXT PRIMARY KEY, ids TEXT, allids TEXT, at INTEGER)').run();
+  hideTable = true;
+}
+async function hiddenOf(env, dev) {
+  return cached('h:' + dev, 60_000, async () => {
+    await hideDb(env);
+    const r = await env.DB.prepare('SELECT allids, at FROM hides WHERE device = ?').bind(dev).first();
+    const all = r ? JSON.parse(r.allids || '[]') : [];
+    return { set: new Set(all), at: r?.at || 0 };
+  });
+}
+// Neues Gerät einer Person, für die schon Ordner ausgeblendet sind: gleiche Einstellung.
+// Das gekürzte Verzeichnis wird kopiert, damit das Gerät nie das ganze bekommt.
+async function inheritHide(env, devId, name) {
+  await hideDb(env);
+  const o = await env.DB.prepare('SELECT h.ids, h.allids, h.device FROM hides h JOIN devices d ON d.id = h.device WHERE d.name = ? AND d.revoked = 0 AND h.device != ? AND h.ids != \'[]\' LIMIT 1').bind(name, devId).first();
+  if (!o) return;
+  const idx = await env.IDX.get('index:' + o.device, 'arrayBuffer');
+  if (idx) await env.IDX.put('index:' + devId, idx);
+  await env.DB.prepare('INSERT OR REPLACE INTO hides (device, ids, allids, at) VALUES (?, ?, ?, ?)').bind(devId, o.ids, o.allids, Date.now()).run();
+}
+async function hideList(req, env) {
+  await admin(req, env);
+  await hideDb(env);
+  const r = await env.DB.prepare('SELECT device, ids FROM hides').all();
+  return { hides: r.results.map((x) => ({ device: x.device, ids: JSON.parse(x.ids || '[]') })) };
+}
+// Moritz' Gerät hat vorher für jedes dieser Geräte das gekürzte Verzeichnis abgelegt (POST /index mit X-Device)
+async function setHide(req, env) {
+  await admin(req, env);
+  await hideDb(env);
+  const b = await req.json();
+  const devs = (b.devices || []).map(String).slice(0, 20);
+  const ids = (b.ids || []).map(String).slice(0, 5000);
+  const all = (b.all || []).map(String).slice(0, 50_000);
+  const now = Date.now();
+  const st = [];
+  for (const d of devs) {
+    st.push(env.DB.prepare('INSERT INTO hides (device, ids, allids, at) VALUES (?, ?, ?, ?) ON CONFLICT(device) DO UPDATE SET ids = excluded.ids, allids = excluded.allids, at = excluded.at')
+      .bind(d, JSON.stringify(ids), JSON.stringify(all), now));
+    memo.delete('h:' + d);
+  }
+  if (st.length) await env.DB.batch(st);
+  for (const d of devs) if (!ids.length) await env.IDX.delete('index:' + d);
   return { ok: true };
 }
 
@@ -275,12 +339,25 @@ async function putIndex(req, env) {
   await admin(req, env);
   const buf = await req.arrayBuffer();
   if (buf.byteLength > 24 * 1024 * 1024) throw fail(413, 'Verzeichnis zu groß');
+  // mit X-Device: gekürztes Verzeichnis für ein Gerät mit ausgeblendeten Ordnern
+  const dev = (req.headers.get('X-Device') || '').replace(/[^\w-]/g, '');
+  if (dev) { await env.IDX.put('index:' + dev, buf); return { ok: true }; }
   await env.IDX.put('index', buf);
   await setCfg(env, { idx_at: +req.headers.get('X-At') || Date.now() });
   return { ok: true };
 }
 async function getIndex(req, env) {
-  await device(req, env);
+  const d = await device(req, env);
+  const h = d.admin ? null : await hiddenOf(env, d.id);
+  // Gerät mit ausgeblendeten Ordnern bekommt nur sein gekürztes Verzeichnis – nie das ganze
+  if (h?.set.size) {
+    const v = await env.IDX.get('index:' + d.id, 'stream');
+    if (!v) throw fail(404, 'Noch kein Verzeichnis');
+    return new Response(v, {
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' },
+      encodeBody: 'manual',
+    });
+  }
   const v = await env.IDX.get('index', 'stream');
   if (!v) throw fail(404, 'Noch kein Verzeichnis');
   return new Response(v, {
@@ -291,7 +368,7 @@ async function getIndex(req, env) {
 
 // Änderungen seit dem letzten Stand – nur aus dem Bildarchiv, alles andere nur als „weg“
 async function changes(req, env) {
-  await device(req, env);
+  const dev = await device(req, env);
   const { token: pageToken } = await req.json();
   const t = await googleToken(env, await cfg(env));
   const q = new URLSearchParams({
@@ -315,14 +392,55 @@ async function changes(req, env) {
     }
   }
   if (fresh.length) await env.DB.batch(insertFolders(env, fresh));
-  const out = d.changes.map((x) => (!x.removed && x.file && ok.has(x.file.parents?.[0]) ? x : { removed: true, fileId: x.fileId }));
+  // ausgeblendete Ordner dieses Geräts: neue Unterordner darin bleiben auch ausgeblendet
+  const hid = dev.admin ? new Set() : (await hiddenOf(env, dev.id)).set;
+  if (hid.size) {
+    let grew = false;
+    for (let again = true; again;) {
+      again = false;
+      for (const x of d.changes) {
+        const f = x.file;
+        if (f && f.mimeType === FOLDER && !hid.has(f.id) && hid.has(f.parents?.[0])) { hid.add(f.id); grew = again = true; }
+      }
+    }
+    if (grew) await env.DB.prepare('UPDATE hides SET allids = ? WHERE device = ?').bind(JSON.stringify([...hid]), dev.id).run();
+  }
+  const out = d.changes.map((x) => (!x.removed && x.file && ok.has(x.file.parents?.[0]) && !hid.has(x.file.parents?.[0]) && !hid.has(x.file.id)
+    ? x : { removed: true, fileId: x.fileId }));
   return { changes: out, next: d.nextPageToken || '', newStart: d.newStartPageToken || '' };
 }
 
-// gemeinsame Favoriten (Datei im versteckten App-Ordner von Moritz' Drive)
+// Favoriten: jedes Familiengerät hat seine eigene Liste (Tabelle favs).
+// Moritz' eigene Liste bleibt als Datei im versteckten App-Ordner seines Drive.
+let favTable = false;
+async function favDb(env) {
+  if (favTable) return;
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS favs (device TEXT PRIMARY KEY, at INTEGER, ids TEXT)').run();
+  favTable = true;
+}
 async function favs(req, env) {
-  await device(req, env);
+  const d = await device(req, env);
   const b = await req.json();
+  if (d.admin) return driveFavs(env, b);
+  await favDb(env);
+  if (!b.data) {
+    const r = await env.DB.prepare('SELECT at, ids FROM favs WHERE device = ?').bind(d.id).first();
+    return { data: r ? { at: r.at, ids: JSON.parse(r.ids || '[]') } : null };
+  }
+  const ids = Array.isArray(b.data.ids) ? b.data.ids.map(String).slice(0, 20_000) : [];
+  await env.DB.prepare('INSERT INTO favs (device, at, ids) VALUES (?, ?, ?) ON CONFLICT(device) DO UPDATE SET at = excluded.at, ids = excluded.ids')
+    .bind(d.id, +b.data.at || Date.now(), JSON.stringify(ids)).run();
+  return { ok: true };
+}
+// Nur für Moritz: die Favoriten aller Familiengeräte (zum Umschalten im Reiter Favoriten)
+async function allFavs(req, env) {
+  await admin(req, env);
+  await favDb(env);
+  const r = await env.DB.prepare('SELECT d.id, d.name, f.ids FROM favs f JOIN devices d ON d.id = f.device WHERE d.revoked = 0 AND d.admin = 0 ORDER BY d.created').all();
+  return { lists: r.results.map((x) => ({ id: x.id, name: x.name, ids: JSON.parse(x.ids || '[]') })).filter((x) => x.ids.length) };
+}
+
+async function driveFavs(env, b) {
   const t = await googleToken(env, await cfg(env));
   const H = { Authorization: `Bearer ${t.t}` };
   const l = await fetch(`${DRIVE}/files?spaces=appDataFolder&fields=files(id)&q=${encodeURIComponent("name = 'favoriten.json'")}`, { headers: H }).then((x) => x.json());
@@ -358,17 +476,18 @@ async function mediaAuth(env, s) {
   if (!c.media || !id || sig !== (await hmac(c.media, id))) throw fail(401, '');
   const d = await cached('dev:' + id, 60_000, () => env.DB.prepare('SELECT revoked, admin FROM devices WHERE id = ?').bind(id).first());
   if (!d || d.revoked) throw fail(401, '');
-  return { c, admin: !!d.admin };
+  return { c, admin: !!d.admin, id };
 }
 // Familiengeräte: nur Dateien, deren Ordner zum Bildarchiv gehört
-async function checkParent(env, parent) {
+async function checkParent(env, parent, dev) {
   const ok = await cached('f:' + parent, 300_000, async () => (await inArchive(env, [parent])).has(parent));
   if (!ok) throw fail(403, '');
+  if (dev && (await hiddenOf(env, dev)).set.has(parent)) throw fail(403, '');
 }
 
 async function thumb(p, env) {
   const [, , a, fid, sz] = p.split('/');
-  const { c, admin: adm } = await mediaAuth(env, a);
+  const { c, admin: adm, id: dev } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
   const size = Math.min(2560, Math.max(50, +sz || 400));
   const t = await googleToken(env, c);
@@ -376,7 +495,7 @@ async function thumb(p, env) {
   const m = await fetch(`${DRIVE}/files/${fid}?fields=thumbnailLink,parents&supportsAllDrives=true`, { headers: auth });
   if (!m.ok) return new Response(null, { status: m.status === 404 ? 404 : 502 });
   const meta = await m.json();
-  if (!adm) await checkParent(env, meta.parents?.[0]);
+  if (!adm) await checkParent(env, meta.parents?.[0], dev);
   const link = meta.thumbnailLink;
   if (!link) return new Response(null, { status: 404 });
   const u = link.replace(/=s\d+(-[\w-]*)?$/, '') + '=s' + size;
@@ -390,7 +509,7 @@ async function thumb(p, env) {
 
 async function video(req, p, env) {
   const [, , a, fid] = p.split('/');
-  const { c, admin: adm } = await mediaAuth(env, a);
+  const { c, admin: adm, id: dev } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
   const t = await googleToken(env, c);
   const h = { Authorization: `Bearer ${t.t}` };
@@ -399,7 +518,7 @@ async function video(req, p, env) {
       const m = await fetch(`${DRIVE}/files/${fid}?fields=parents&supportsAllDrives=true`, { headers: h });
       return m.ok ? (await m.json()).parents?.[0] || '' : '';
     });
-    await checkParent(env, parent);
+    await checkParent(env, parent, dev);
   }
   const range = req.headers.get('Range');
   if (range) h.Range = range;
@@ -427,6 +546,9 @@ const ROUTES = {
   'POST /index': putIndex,
   'POST /f/changes': changes,
   'POST /f/favs': favs,
+  'POST /f/allfavs': allFavs,
+  'POST /hides': hideList,
+  'POST /hides/set': setHide,
   'POST /config': setRoot,
   'GET /': async (req, env) => {
     const c = await cfg(env);

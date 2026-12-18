@@ -25,6 +25,8 @@ const S = {
   years: [],
   favs: new Set(),
   favAt: 0,
+  favLists: [], // nur für Moritz: Favoriten der Familie [{ name, ids: Set }]
+  favView: 'me',
   tab: 'zeit',
   folderId: '',
   sort: localStorage.getItem('ba_sort') || 'datum',
@@ -244,6 +246,7 @@ function route() {
     S.tab = 'ordner';
     S.folderId = S.folders.has(h[1]) ? h[1] : S.rootId;
   } else if (h[0] === 'favoriten') {
+    if (S.tab !== 'favoriten') loadFamilyFavs();
     S.tab = 'favoriten';
     S.folderId = '';
   } else {
@@ -265,6 +268,7 @@ function render(keepScroll = false) {
   renderSub();
   renderSidebar();
   grid.setData(sections(), keepScroll);
+  updateCount();
   renderScrubber();
   $('#empty').hidden = !!(grid.items.length || grid.folders.length) || S.indexing;
 }
@@ -315,8 +319,9 @@ function sections() {
     return otd ? [otd, ...S.months] : S.months;
   }
   if (S.tab === 'favoriten') {
+    const set = S.favLists.find((l) => l.name === S.favView)?.ids || S.favs;
     return S.months
-      .map((m) => ({ ...m, items: m.items.filter((f) => S.favs.has(f.id)) }))
+      .map((m) => ({ ...m, items: m.items.filter((f) => set.has(f.id)) }))
       .filter((m) => m.items.length)
       .map((m) => ({ ...m, sub: num(m.items.length) }));
   }
@@ -354,7 +359,17 @@ function renderSub() {
       a.onclick = () => setSort(k);
       sub.appendChild(a);
     }
+  } else if (S.tab === 'favoriten' && S.favLists.length) {
+    if (!S.favLists.some((l) => l.name === S.favView)) S.favView = 'me';
+    for (const [k, l] of [['me', 'Meine'], ...S.favLists.map((x) => [x.name, x.name])]) {
+      const a = document.createElement('a');
+      a.textContent = l;
+      a.classList.toggle('on', S.favView === k);
+      a.onclick = () => { S.favView = k; render(); scroller.scrollTop = 0; };
+      sub.appendChild(a);
+    }
   }
+  document.body.classList.toggle('favlists', S.favLists.length > 0);
   updateCount();
 }
 
@@ -682,7 +697,24 @@ async function pushFavs() {
   catch (e) { console.warn(e); }
 }
 
+// Nur für Moritz: Favoriten der Familiengeräte (gleicher Name = eine Person)
+async function loadFamilyFavs() {
+  if (DEMO || !auth.isAdmin()) return;
+  try {
+    const { lists } = await auth.api('/f/allfavs', {});
+    const by = new Map();
+    for (const l of lists || []) {
+      const n = (l.name || 'Gerät').trim();
+      if (!by.has(n)) by.set(n, new Set());
+      for (const id of l.ids) by.get(n).add(id);
+    }
+    S.favLists = [...by].map(([name, ids]) => ({ name, ids }));
+    if (S.tab === 'favoriten') render(true); else document.body.classList.toggle('favlists', S.favLists.length > 0);
+  } catch (e) { console.warn('Favoriten der Familie', e); }
+}
+
 async function syncFavs() {
+  loadFamilyFavs();
   if (DEMO) return;
   try {
     const remote = await drive.loadFavs();
@@ -926,19 +958,54 @@ async function publish(full) {
     await store.set('pubFolders', { root: S.rootId, ids });
     const last = +localStorage.getItem('ba_pub') || 0;
     if (full || reset || !auth.devInfo().idxAt || Date.now() - last > 3 * 86400_000) {
-      const folders = [];
-      for (const f of S.folders.values()) if (f.id !== S.rootId) folders.push({ id: f.id, n: f.n, p: f.p });
-      const files = S.files.map(({ id, n, p, t, te, tc, w, h, v, d }) => ({ id, n, p, t, te, tc, w, h, v, d }));
-      const text = JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, ct: S.changeToken, folders, files });
-      await drive.uploadIndex(text, S.indexedAt);
+      await drive.uploadIndex(indexText(), S.indexedAt);
       localStorage.setItem('ba_pub', Date.now());
       auth.devInfo().idxAt = S.indexedAt;
+      // Personen mit ausgeblendeten Ordnern bekommen ihr gekürztes Verzeichnis neu
+      const { hides } = await auth.api('/hides', {});
+      const by = new Map();
+      for (const h of hides) if (h.ids.length) {
+        const k = JSON.stringify([...h.ids].sort());
+        if (!by.has(k)) by.set(k, { ids: h.ids, devices: [] });
+        by.get(k).devices.push(h.device);
+      }
+      for (const g of by.values()) await saveHide(g.devices, g.ids);
     }
   } catch (e) {
     console.warn('Familie:', e);
   } finally {
     publishing = false;
   }
+}
+
+// Verzeichnis als Text, ohne die ausgeblendeten Ordner (Familie)
+function indexText(hidden) {
+  const folders = [];
+  for (const f of S.folders.values()) if (f.id !== S.rootId && !hidden?.has(f.id)) folders.push({ id: f.id, n: f.n, p: f.p });
+  const list = hidden ? S.files.filter((f) => !hidden.has(f.p)) : S.files;
+  const files = list.map(({ id, n, p, t, te, tc, w, h, v, d }) => ({ id, n, p, t, te, tc, w, h, v, d }));
+  return JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, ct: S.changeToken, folders, files });
+}
+// gewählte Ordner samt allen Unterordnern
+function withSubfolders(ids) {
+  const out = new Set();
+  const stack = ids.filter((id) => S.folders.has(id) && id !== S.rootId);
+  while (stack.length) {
+    const f = S.folders.get(stack.pop());
+    if (!f || out.has(f.id)) continue;
+    out.add(f.id);
+    for (const k of f.kids) stack.push(k.id);
+  }
+  return out;
+}
+// Ordner für Geräte einer Person ausblenden: erst gekürztes Verzeichnis ablegen, dann die Einstellung
+async function saveHide(devices, ids) {
+  const all = withSubfolders(ids);
+  if (all.size) {
+    const text = indexText(all);
+    for (const d of devices) await drive.uploadIndex(text, S.indexedAt, d);
+  }
+  await auth.api('/hides/set', { devices, ids: all.size ? ids : [], all: [...all] });
 }
 
 // Holt nur die Änderungen seit dem letzten Mal (meist eine einzige kleine Anfrage)
@@ -1165,6 +1232,14 @@ async function startApp() {
 // Wird nach jeder (auch stillen) Anmeldung aufgerufen
 function onToken() {
   if (checkRoot()) return;
+  // Familie: Moritz hat die sichtbaren Ordner geändert → Verzeichnis neu holen
+  if (auth.isFamily()) {
+    const h = auth.devInfo().hideAt || 0, seen = localStorage.getItem('ba_hideAt');
+    if (seen !== String(h)) {
+      localStorage.setItem('ba_hideAt', h);
+      if (seen !== null || h) { pendingSync = false; loadSnapshot(); }
+    }
+  }
   pumpThumbs();
   if (!auth.isDevice() && !localStorage.getItem('ba_email')) drive.whoami().then(auth.setHint).catch(() => {});
   if (pendingSync) {
@@ -1317,8 +1392,16 @@ $('#menu').onclick = (e) => {
 };
 $('#bfamily').onclick = () => openFamily();
 function openFamily() {
-  if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
-  family.panel({ rootId: S.rootId, rootName: S.rootName, onReady: () => { applyMode(); onToken(); } });
+  if (DEMO) {
+    const ost = [...S.folders.values()].find((f) => /Urlaub Italien/.test(f.n));
+    family.setDemoHides([{ device: 'a', ids: ost ? [ost.id] : [] }, { device: 'a2', ids: ost ? [ost.id] : [] }]);
+  }
+  family.panel({
+    rootId: S.rootId, rootName: S.rootName, onReady: () => { applyMode(); onToken(); },
+    folders: () => ({ map: S.folders, rootId: S.rootId }),
+    saveHide,
+    demo: DEMO,
+  });
 }
 // Zwei Finger auseinander/zusammen im Raster: Bilder größer/kleiner
 {
@@ -1373,6 +1456,7 @@ async function boot() {
     S.rootName = d.rootName;
     apply(d);
     S.favs = new Set(S.byDate.filter((_, i) => i % 97 === 0).map((f) => f.id));
+    S.favLists = [['Oma', 61], ['Mama', 83], ['Papa', 131]].map(([name, k]) => ({ name, ids: new Set(S.byDate.filter((_, i) => i % k === 5).map((f) => f.id)) }));
     route();
     return;
   }

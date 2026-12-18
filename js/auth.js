@@ -79,7 +79,7 @@ export function refresh() {
       lastRefresh = Date.now();
       // Familiengeräte bekommen keinen Google-Schlüssel – alles läuft über den Schlüssel-Dienst
       if (d.access_token) keep(d.access_token, (d.expires_in || 3000) * 1000);
-      info = { name: d.name, admin: d.admin, media: d.media, rootId: d.rootId, rootName: d.rootName, idxAt: d.idxAt || 0 };
+      info = { name: d.name, admin: d.admin, media: d.media, rootId: d.rootId, rootName: d.rootName, idxAt: d.idxAt || 0, hideAt: d.hideAt || 0 };
       localStorage.setItem('ba_devinfo', JSON.stringify(info));
       schedule();
       emit();

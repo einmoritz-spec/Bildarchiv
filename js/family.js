@@ -79,7 +79,7 @@ export function panel(opts) {
   const close = () => { el.hidden = true; el.innerHTML = ''; };
   $('#fclose').onclick = close;
   el.onclick = (e) => { if (e.target === el) close(); };
-  if (auth.isAdmin()) adminView(opts); else setupView(opts);
+  if (auth.isAdmin() || opts.demo) adminView(opts); else setupView(opts);
 }
 
 async function setupView(opts) {
@@ -116,6 +116,8 @@ async function setupView(opts) {
 }
 
 async function adminView(opts) {
+  api = opts.demo ? demoApi : auth.api;
+  $('#family .ftitle').textContent = 'Familie';
   const body = $('#family .fbody');
   body.innerHTML = `
     <form class="fadd" id="fadd" autocomplete="off">
@@ -135,7 +137,7 @@ async function adminView(opts) {
     $('#fok').disabled = true;
     err.textContent = '';
     try {
-      await auth.api('/pair/approve', { code, name: $('#fwho').value.trim() });
+      await api('/pair/approve', { code, name: $('#fwho').value.trim() });
       $('#fcode').value = '';
       $('#fwho').value = '';
       err.innerHTML = '<span class="fokmsg">Freigeschaltet</span>';
@@ -150,18 +152,29 @@ async function adminView(opts) {
   async function list() {
     const box = $('#flist');
     try {
-      const d = await auth.api('/devices', {});
-      box.innerHTML = d.devices.map((x) => `
-        <div class="frow" data-id="${esc(x.id)}">
-          <div class="fn2"><b>${esc(x.name)}</b><span>${x.id === d.me ? 'dieses Gerät' : ago(x.seen)}</span></div>
-          ${x.id === d.me ? '' : `<button class="fdel" data-name="${esc(x.name)}">Entfernen</button>`}
-        </div>`).join('');
-      box.querySelectorAll('.fdel').forEach((b) => {
-        b.onclick = async () => {
-          if (!confirm(`${b.dataset.name} entfernen? Das Gerät kann dann keine Bilder mehr sehen.`)) return;
-          try { await auth.api('/devices/remove', { id: b.closest('.frow').dataset.id }); list(); }
-          catch (e) { err.textContent = e.message; }
-        };
+      const [d, h] = await Promise.all([api('/devices', {}), api('/hides', {}).catch(() => ({ hides: [] }))]);
+      const hid = new Map(h.hides.map((x) => [x.device, x.ids]));
+      // Geräte mit gleichem Namen = eine Person
+      const people = new Map();
+      for (const x of d.devices) {
+        const k = x.id === d.me ? '\u0000me' : x.name;
+        if (!people.has(k)) people.set(k, { name: x.name, me: x.id === d.me, devs: [] });
+        people.get(k).devs.push(x);
+      }
+      box.innerHTML = [...people.values()].map((p, i) => {
+        const n = p.devs.length;
+        const seen = Math.max(...p.devs.map((x) => x.seen));
+        const ids = p.me ? [] : hid.get(p.devs[0].id) || [];
+        const what = p.me ? 'dieses Gerät' : `${n > 1 ? n + ' Geräte · ' : ''}${ago(seen)}`;
+        return `<button class="frow fperson" data-i="${i}" ${p.me ? 'disabled' : ''}>
+          <div class="fn2"><b>${esc(p.name)}</b><span>${what}</span></div>
+          ${p.me ? '' : `<span class="fstate${ids.length ? ' some' : ''}">${ids.length ? `${ids.length} ${ids.length === 1 ? 'Ordner' : 'Ordner'} ausgeblendet` : 'Alles sichtbar'}</span><span class="fgo">›</span>`}
+        </button>`;
+      }).join('');
+      const arr = [...people.values()];
+      box.querySelectorAll('.fperson:not([disabled])').forEach((b) => {
+        const p = arr[+b.dataset.i];
+        b.onclick = () => personView(opts, p, hid.get(p.devs[0].id) || [], () => adminView(opts));
       });
     } catch (e) {
       box.innerHTML = `<div class="chl">${esc(e.message)}</div>`;
@@ -171,6 +184,139 @@ async function adminView(opts) {
   // Ordner dieses Geräts auch für die Familie festlegen, falls noch keiner gesetzt ist
   if (opts.rootId && !auth.devInfo().rootId) auth.api('/config', { rootId: opts.rootId, rootName: opts.rootName }).catch(() => {});
 }
+
+// ---------------------------------------------------------------- Ordner je Person
+// Schalter an = sichtbar. Ein ausgeschalteter Ordner blendet alle Unterordner mit aus.
+const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>';
+const num = (n) => n.toLocaleString('de-DE');
+
+function personView(opts, person, startIds, back) {
+  const { map, rootId } = opts.folders();
+  const off = new Set(startIds.filter((id) => map.has(id)));
+  const open = new Set();
+  const body = $('#family .fbody');
+  $('#family .ftitle').innerHTML = `<button class="fback" aria-label="Zurück">‹</button>${esc(person.name)}`;
+  $('#family .fback').onclick = back;
+  body.innerHTML = `
+    <div class="fsearch"><input id="fq" type="search" placeholder="Ordner suchen" autocomplete="off" spellcheck="false"></div>
+    <div class="ftree" id="ftree"></div>
+    <div class="ffoot">
+      <span id="fsum"></span>
+      <button class="fbtn" id="fsave" disabled>Speichern</button>
+    </div>
+    <div class="ferr" id="ferr"></div>
+    <div class="fdevs">${person.devs.map((x) => `
+      <div class="frow" data-id="${esc(x.id)}">
+        <div class="fn2"><b>${esc(x.name)}s Gerät</b><span>${ago(x.seen)}</span></div>
+        <button class="fdel">Entfernen</button>
+      </div>`).join('')}</div>`;
+  const tree = $('#ftree');
+  const err = $('#ferr');
+  // ausgeblendet durch einen Ordner weiter oben?
+  const offAbove = (f) => { for (let p = map.get(f.p); p && p.id !== rootId; p = map.get(p.p)) if (off.has(p.id)) return true; return false; };
+  const someOff = (f) => f.kids.some((k) => off.has(k.id) || someOff(k));
+  const pathOf = (f) => { const a = []; for (let p = map.get(f.p); p && p.id !== rootId; p = map.get(p.p)) a.unshift(p.n); return a.join(' / '); };
+  const hiddenCount = () => {
+    let n = 0;
+    for (const id of off) { const f = map.get(id); if (f && !offAbove(f)) n += f.count; }
+    return n;
+  };
+  const row = (f, depth, sub) => {
+    const isOff = off.has(f.id), above = offAbove(f), part = !isOff && someOff(f);
+    const kids = f.kids.length;
+    return `<div class="fnode${isOff || above ? ' off' : ''}" style="--d:${depth}" data-id="${esc(f.id)}">
+      <button class="ftw${kids ? '' : ' none'}${open.has(f.id) ? ' open' : ''}" ${kids ? '' : 'tabindex="-1"'}>›</button>
+      <span class="fic">${ICON_FOLDER}</span>
+      <span class="fnm"><b>${esc(f.n)}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</span>
+      <span class="fct">${part ? 'teilweise · ' : ''}${num(f.count)}</span>
+      <button class="fsw${isOff || above ? '' : ' on'}" ${above ? 'disabled' : ''} role="switch" aria-checked="${!(isOff || above)}"><i></i></button>
+    </div>`;
+  };
+  const draw = () => {
+    const q = $('#fq').value.trim().toLowerCase();
+    const out = [];
+    if (q) {
+      let n = 0;
+      for (const f of map.values()) {
+        if (f.id === rootId || !f.n.toLowerCase().includes(q)) continue;
+        out.push(row(f, 0, pathOf(f)));
+        if (++n >= 150) break;
+      }
+      if (!out.length) out.push('<div class="chl">Kein Ordner gefunden</div>');
+    } else {
+      const walk = (f, d) => { for (const k of f.kids) { out.push(row(k, d)); if (open.has(k.id)) walk(k, d + 1); } };
+      walk(map.get(rootId), 0);
+    }
+    tree.innerHTML = out.join('');
+    const n = off.size ? [...off].filter((id) => !offAbove(map.get(id))).length : 0;
+    $('#fsum').textContent = n ? `${n} Ordner ausgeblendet · ${num(hiddenCount())} Bilder` : 'Alle Ordner sichtbar';
+  };
+  const same = () => off.size === startIds.length && startIds.every((id) => off.has(id));
+  tree.onclick = (e) => {
+    const node = e.target.closest('.fnode');
+    if (!node) return;
+    const id = node.dataset.id;
+    if (e.target.closest('.fsw')) {
+      if (e.target.closest('.fsw').disabled) return;
+      if (off.has(id)) off.delete(id);
+      else {
+        off.add(id);
+        // Unterordner sind jetzt ohnehin aus
+        const f = map.get(id);
+        const stack = [...f.kids];
+        while (stack.length) { const k = stack.pop(); off.delete(k.id); stack.push(...k.kids); }
+      }
+      $('#fsave').disabled = same();
+      draw();
+    } else if (!e.target.closest('.ftw.none')) {
+      if (open.has(id)) open.delete(id); else open.add(id);
+      if ($('#fq').value) { $('#fq').value = ''; for (let p = map.get(map.get(id).p); p; p = map.get(p.p)) open.add(p.id); }
+      draw();
+    }
+  };
+  $('#fq').oninput = draw;
+  $('#fsave').onclick = async () => {
+    const b = $('#fsave');
+    b.disabled = true;
+    b.textContent = 'Speichert …';
+    err.textContent = '';
+    try {
+      const ids = [...off].filter((id) => !offAbove(map.get(id)));
+      if (opts.demo) await sleep(600); else await opts.saveHide(person.devs.map((x) => x.id), ids);
+      startIds = ids;
+      err.innerHTML = '<span class="fokmsg">Gespeichert</span>';
+    } catch (e) {
+      err.textContent = e.message;
+      b.disabled = false;
+    } finally {
+      b.textContent = 'Speichern';
+    }
+  };
+  body.querySelectorAll('.fdevs .fdel').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(`${person.name}s Gerät entfernen? Es kann dann keine Bilder mehr sehen.`)) return;
+      try { await api('/devices/remove', { id: b.closest('.frow').dataset.id }); back(); }
+      catch (e) { err.textContent = e.message; }
+    };
+  });
+  draw();
+}
+
+// Testmodus: erfundene Familie
+let api = auth.api;
+const demoApi = async (path) => {
+  const t = Date.now();
+  if (path === '/devices') return { me: 'm', devices: [
+    { id: 'm', name: 'Moritz', seen: t, admin: 1 },
+    { id: 'o', name: 'Oma', seen: t - 3600_000 },
+    { id: 'a', name: 'Mama', seen: t - 86400_000 * 2 }, { id: 'a2', name: 'Mama', seen: t - 86400_000 * 9 },
+    { id: 'p', name: 'Papa', seen: t - 86400_000 },
+  ] };
+  if (path === '/hides') return { hides: demoHides };
+  return { ok: true };
+};
+let demoHides = [];
+export function setDemoHides(h) { demoHides = h; }
 
 // ---------------------------------------------------------------- Startbildschirm
 let deferred = null;

@@ -292,11 +292,11 @@ export async function familyIndex() {
 
 // ---------------------------------------------------------------- Verwaltungsgerät
 // Verzeichnis gepackt beim Schlüssel-Dienst ablegen
-export async function uploadIndex(text, at) {
+export async function uploadIndex(text, at, device = '') {
   const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
   const r = await fetch(`${WORKER}/index`, {
     method: 'POST',
-    headers: { Authorization: deviceAuth(), 'Content-Type': 'application/octet-stream', 'X-At': String(at) },
+    headers: { Authorization: deviceAuth(), 'Content-Type': 'application/octet-stream', 'X-At': String(at), ...(device ? { 'X-Device': device } : {}) },
     body: gz,
   });
   if (!r.ok) throw new Error(`Verzeichnis hochladen: ${r.status}`);
