@@ -62,9 +62,16 @@ async function cached(key, ms, fn) {
 
 // ---------------------------------------------------------------- Google-Zugang
 let memTok = null;
-async function googleToken(env, c, minLeft = 120_000) {
-  if (memTok && memTok.exp > Date.now() + minLeft) return memTok;
-  if (c.at && +c.at_exp > Date.now() + minLeft) return (memTok = { t: c.at, exp: +c.at_exp });
+let renewing = null;
+// bad: Schlüssel, den Google gerade abgelehnt hat – der wird nie wieder herausgegeben
+async function googleToken(env, c, minLeft = 120_000, bad = '') {
+  if (memTok && memTok.t !== bad && memTok.exp > Date.now() + minLeft) return memTok;
+  if (c.at && c.at !== bad && +c.at_exp > Date.now() + minLeft) return (memTok = { t: c.at, exp: +c.at_exp });
+  // viele gleichzeitige Anfragen erneuern nur einmal
+  renewing ||= renewToken(env, c).finally(() => { renewing = null; });
+  return renewing;
+}
+async function renewToken(env, c) {
   if (!c.refresh) throw fail(503, 'Noch nicht eingerichtet');
   const r = await fetch(GTOKEN, {
     method: 'POST',
@@ -77,7 +84,26 @@ async function googleToken(env, c, minLeft = 120_000) {
   }
   memTok = { t: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
   await setCfg(env, { at: memTok.t, at_exp: memTok.exp, broken: '' });
+  memo.delete('cfg');
   return memTok;
+}
+
+// Anfrage an Google mit dem gespeicherten Zugang. Lehnt Google ihn ab (401),
+// wird er sofort erneuert und die Anfrage einmal wiederholt.
+let lastErrAt = 0;
+async function gfetch(env, c, url, headers = {}) {
+  let t = await googleToken(env, c);
+  let r = await fetch(url, { headers: { ...headers, Authorization: `Bearer ${t.t}` } });
+  if (r.status !== 401) return r;
+  t = await googleToken(env, c, 120_000, t.t);
+  r = await fetch(url, { headers: { ...headers, Authorization: `Bearer ${t.t}` } });
+  if (r.status === 401 && Date.now() - lastErrAt > 60_000) {
+    // Grund festhalten (ohne Schlüssel), damit man es später nachlesen kann
+    lastErrAt = Date.now();
+    const txt = (await r.clone().text().catch(() => '')).slice(0, 300);
+    await setCfg(env, { lasterr: `${new Date().toISOString()} 401 ${txt}` }).catch(() => {});
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------- Geräte
@@ -154,7 +180,9 @@ async function token(req, env) {
   };
   // nur Moritz' eigene Geräte bekommen einen Google-Schlüssel
   if (d.admin) {
-    const t = await googleToken(env, c, 10 * 60_000);
+    // das Gerät meldet einen Schlüssel, den Google abgelehnt hat: nicht noch einmal herausgeben
+    const bad = String((await req.json().catch(() => ({}))).bad || '');
+    const t = await googleToken(env, c, 10 * 60_000, bad);
     Object.assign(out, { access_token: t.t, expires_in: Math.floor((t.exp - Date.now()) / 1000) });
   }
   return out;
@@ -370,12 +398,12 @@ async function getIndex(req, env) {
 async function changes(req, env) {
   const dev = await device(req, env);
   const { token: pageToken } = await req.json();
-  const t = await googleToken(env, await cfg(env));
+  const c = await cfg(env);
   const q = new URLSearchParams({
     pageToken: String(pageToken || ''), pageSize: '300', includeRemoved: 'true', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
     fields: `nextPageToken,newStartPageToken,changes(removed,fileId,file(${FILE_FIELDS},trashed))`,
   });
-  const r = await fetch(`${DRIVE}/changes?${q}`, { headers: { Authorization: `Bearer ${t.t}` } });
+  const r = await gfetch(env, c, `${DRIVE}/changes?${q}`);
   if (r.status === 404 || r.status === 410) return { gone: true };
   if (!r.ok) throw fail(502, `Drive ${r.status}`);
   const d = await r.json();
@@ -490,16 +518,15 @@ async function thumb(p, env) {
   const { c, admin: adm, id: dev } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
   const size = Math.min(2560, Math.max(50, +sz || 400));
-  const t = await googleToken(env, c);
-  const auth = { Authorization: `Bearer ${t.t}` };
-  const m = await fetch(`${DRIVE}/files/${fid}?fields=thumbnailLink,parents&supportsAllDrives=true`, { headers: auth });
+  const m = await gfetch(env, c, `${DRIVE}/files/${fid}?fields=thumbnailLink,parents&supportsAllDrives=true`);
   if (!m.ok) return new Response(null, { status: m.status === 404 ? 404 : 502 });
   const meta = await m.json();
   if (!adm) await checkParent(env, meta.parents?.[0], dev);
   const link = meta.thumbnailLink;
   if (!link) return new Response(null, { status: 404 });
   const u = link.replace(/=s\d+(-[\w-]*)?$/, '') + '=s' + size;
-  let r = await fetch(u, { headers: auth });
+  const t = await googleToken(env, c);
+  let r = await fetch(u, { headers: { Authorization: `Bearer ${t.t}` } });
   if (!r.ok) r = await fetch(u);
   if (!r.ok) return new Response(null, { status: 502 });
   return new Response(r.body, {
@@ -511,18 +538,15 @@ async function video(req, p, env) {
   const [, , a, fid] = p.split('/');
   const { c, admin: adm, id: dev } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
-  const t = await googleToken(env, c);
-  const h = { Authorization: `Bearer ${t.t}` };
   if (!adm) {
     const parent = await cached('p:' + fid, 600_000, async () => {
-      const m = await fetch(`${DRIVE}/files/${fid}?fields=parents&supportsAllDrives=true`, { headers: h });
+      const m = await gfetch(env, c, `${DRIVE}/files/${fid}?fields=parents&supportsAllDrives=true`);
       return m.ok ? (await m.json()).parents?.[0] || '' : '';
     });
     await checkParent(env, parent, dev);
   }
   const range = req.headers.get('Range');
-  if (range) h.Range = range;
-  const r = await fetch(`${DRIVE}/files/${fid}?alt=media&supportsAllDrives=true`, { headers: h });
+  const r = await gfetch(env, c, `${DRIVE}/files/${fid}?alt=media&supportsAllDrives=true`, range ? { Range: range } : {});
   const out = new Headers({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600' });
   for (const k of ['Content-Type', 'Content-Length', 'Content-Range', 'ETag', 'Last-Modified']) {
     const v = r.headers.get(k);

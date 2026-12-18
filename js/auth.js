@@ -68,6 +68,7 @@ async function post(path, body, withKey = false) {
 export const api = (path, body) => post(path, body, true);
 
 let inflight = null;
+let badTok = '';
 let timer = 0;
 let lastRefresh = 0;
 export const deviceAuth = () => `Device ${devKey}`;
@@ -75,7 +76,8 @@ export function refresh() {
   if (!devKey) return Promise.reject(new AuthError('Nicht freigeschaltet'));
   inflight ||= (async () => {
     try {
-      const d = await post('/token', {}, true);
+      const d = await post('/token', badTok ? { bad: badTok } : {}, true);
+      badTok = '';
       lastRefresh = Date.now();
       // Familiengeräte bekommen keinen Google-Schlüssel – alles läuft über den Schlüssel-Dienst
       if (d.access_token) keep(d.access_token, (d.expires_in || 3000) * 1000);
@@ -211,6 +213,8 @@ export function setupOwner(opts) {
 }
 
 export function invalidate() {
+  // vom Schlüssel-Dienst: abgelehnten Schlüssel beim nächsten Holen melden
+  if (token && devKey) badTok = token;
   token = null;
   expires = 0;
   localStorage.removeItem('ba_token');
