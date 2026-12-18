@@ -3,7 +3,7 @@
 // kurzlebige Zugangsschlüssel. Geräte werden per 6-stelligem Code gekoppelt und
 // können einzeln gesperrt werden. Außerdem: Vorschaubilder und Videos ohne Google-Konto.
 
-const CLIENT_ID = '434103815158-4erpukhe9vehr6sq4rm34ignkea4srgj.apps.googleusercontent.com';
+const CLIENT_ID = '26982013124-hfsurr47q7lcvaijvnn1abjhcoij2q2o.apps.googleusercontent.com';
 const ORIGINS = ['https://einmoritz-spec.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const GTOKEN = 'https://oauth2.googleapis.com/token';

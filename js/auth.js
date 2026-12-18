@@ -14,6 +14,11 @@ let info = null;
 const listeners = new Set();
 
 try { info = JSON.parse(localStorage.getItem('ba_devinfo') || 'null'); } catch {}
+// Neues Google-Projekt: alte Anmeldung gehört zum früheren Client und wird einmal verworfen
+if (localStorage.getItem('ba_client') !== CLIENT_ID) {
+  if (localStorage.getItem('ba_client') || localStorage.getItem('ba_token')) localStorage.removeItem('ba_token');
+  localStorage.setItem('ba_client', CLIENT_ID);
+}
 try {
   const saved = JSON.parse(localStorage.getItem('ba_token') || 'null');
   if (saved && saved.expires > Date.now() + 60_000) ({ token, expires } = saved);

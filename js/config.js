@@ -1,4 +1,4 @@
-export const CLIENT_ID = '434103815158-4erpukhe9vehr6sq4rm34ignkea4srgj.apps.googleusercontent.com';
+export const CLIENT_ID = '26982013124-hfsurr47q7lcvaijvnn1abjhcoij2q2o.apps.googleusercontent.com';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
