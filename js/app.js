@@ -174,6 +174,8 @@ const grid = new Grid(scroller, {
   onSelect: selChanged,
 });
 
+const WEB_VIDEO = /\.(mp4|m4v|webm|mov|mkv)$/i;
+const driveOnly = new Set(); // Videos, die nur der Drive-Player schafft
 const viewer = new Viewer($('#viewer'), {
   thumbUrl,
   isFav: (id) => S.favs.has(id),
@@ -185,13 +187,20 @@ const viewer = new Viewer($('#viewer'), {
   share,
   videoUrl: (it) => {
     if (DEMO) { toast('Im Testmodus nicht verfügbar'); return null; }
-    // freigeschaltete Geräte spielen Videos direkt ab (braucht kein Google-Konto im Browser)
+    // freigeschaltete Geräte spielen Videos direkt ab (braucht kein Google-Konto im Browser).
+    // Alte Formate (AVI, MTS, WMV …) kann kein Browser selbst abspielen – auf Moritz' Geräten
+    // übernimmt dann der Drive-Player, der sie umwandelt.
     const m = auth.devInfo().media;
-    if (auth.isDevice() && m) return { src: `${WORKER}/v/${m}/${it.id}`, native: true };
+    const web = WEB_VIDEO.test(it.n) && !driveOnly.has(it.id);
+    if (auth.isDevice() && m && (web || auth.isFamily())) return { src: `${WORKER}/v/${m}/${it.id}`, native: true };
     return { src: `https://drive.google.com/file/d/${it.id}/preview` };
   },
   onBigError: bigError,
-  onVideoError: () => toast('Video lässt sich nicht abspielen'),
+  onVideoError: (it) => {
+    if (!auth.isFamily() && !driveOnly.has(it.id)) { driveOnly.add(it.id); viewer.playVideo(); return; }
+    const ext = (it.n.split('.').pop() || '').toUpperCase();
+    toast(`Dieses Videoformat (${ext}) kann das Handy nicht abspielen`);
+  },
 });
 
 // Anmeldung hat sich geändert (neuer Schlüssel, anderer Ordner, Gerät gesperrt)
