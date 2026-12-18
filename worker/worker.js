@@ -1,12 +1,18 @@
 // Schlüssel-Dienst fürs Bildarchiv (Cloudflare Worker + D1).
 // Hält den dauerhaften Google-Zugang von Moritz und gibt freigeschalteten Geräten
-// kurzlebige Zugangsschlüssel. Geräte werden per 6-stelligem Code gekoppelt und
-// können einzeln gesperrt werden. Außerdem: Vorschaubilder und Videos ohne Google-Konto.
+// Zugangsschlüssel. Geräte werden per 6-stelligem Code gekoppelt und können einzeln
+// entfernt werden. Familiengeräte bekommen nie einen Google-Schlüssel: Verzeichnis,
+// Änderungen, Vorschaubilder, Videos und Favoriten laufen über diesen Dienst, und er
+// gibt nur Dateien aus Ordnern des Bildarchivs heraus (Liste in der Tabelle folders).
 
 const CLIENT_ID = '26982013124-hfsurr47q7lcvaijvnn1abjhcoij2q2o.apps.googleusercontent.com';
 const ORIGINS = ['https://einmoritz-spec.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
 const DRIVE = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const GTOKEN = 'https://oauth2.googleapis.com/token';
+const FOLDER = 'application/vnd.google-apps.folder';
+const FILE_FIELDS =
+  'id,name,mimeType,parents,createdTime,imageMediaMetadata(width,height,rotation,time),videoMediaMetadata(width,height,durationMillis)';
 const PAIR_MS = 15 * 60_000;
 const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -24,7 +30,7 @@ function cors(origin) {
   if (!ORIGINS.includes(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-At',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
     'Access-Control-Max-Age': '86400',
@@ -136,18 +142,21 @@ async function setup(req, env) {
 async function token(req, env) {
   const d = await device(req, env);
   const c = await cfg(env);
-  const t = await googleToken(env, c, 10 * 60_000);
   if (Date.now() - d.seen > 3600_000) await env.DB.prepare('UPDATE devices SET seen = ? WHERE id = ?').bind(Date.now(), d.id).run();
-  return {
-    access_token: t.t,
-    expires_at: t.exp,
-    expires_in: Math.floor((t.exp - Date.now()) / 1000),
+  const out = {
     rootId: c.rootId || '',
     rootName: c.rootName || '',
     name: d.name,
     admin: !!d.admin,
     media: `${d.id}.${await hmac(c.media, d.id)}`,
+    idxAt: +c.idx_at || 0,
   };
+  // nur Moritz' eigene Geräte bekommen einen Google-Schlüssel
+  if (d.admin) {
+    const t = await googleToken(env, c, 10 * 60_000);
+    Object.assign(out, { access_token: t.t, expires_in: Math.floor((t.exp - Date.now()) / 1000) });
+  }
+  return out;
 }
 
 async function pairStart(env) {
@@ -199,6 +208,15 @@ async function revoke(req, env) {
   return { ok: true };
 }
 
+async function remove(req, env) {
+  const me = await admin(req, env);
+  const { id } = await req.json();
+  if (id === me.id) throw fail(400, 'Das eigene Gerät kann nicht entfernt werden');
+  await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(String(id || '')).run();
+  memo.delete('dev:' + id);
+  return { ok: true };
+}
+
 async function rename(req, env) {
   await admin(req, env);
   const { id, name } = await req.json();
@@ -214,27 +232,152 @@ async function setRoot(req, env) {
   return { ok: true };
 }
 
+// ---------------------------------------------------------------- Ordner des Bildarchivs
+// Welche der Ordner-IDs gehören zum Bildarchiv?
+async function inArchive(env, ids) {
+  const out = new Set();
+  const u = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < u.length; i += 90) {
+    const part = u.slice(i, i + 90);
+    const r = await env.DB.prepare(`SELECT id FROM folders WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+    for (const x of r.results) out.add(x.id);
+  }
+  return out;
+}
+const insertFolders = (env, ids) => {
+  const st = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    st.push(env.DB.prepare(`INSERT OR IGNORE INTO folders (id) VALUES ${part.map(() => '(?)').join(',')}`).bind(...part));
+  }
+  return st;
+};
+
+// Moritz' Gerät meldet die Ordner des Bildarchivs (nur Änderungen, bei neuem Ordner alles neu)
+async function setFolders(req, env) {
+  await admin(req, env);
+  const { reset, add = [], remove: del = [] } = await req.json();
+  if (add.length + del.length > 2000) throw fail(400, 'Zu viele auf einmal');
+  const st = [];
+  if (reset) st.push(env.DB.prepare('DELETE FROM folders'));
+  st.push(...insertFolders(env, add.map(String)));
+  for (let i = 0; i < del.length; i += 90) {
+    const part = del.slice(i, i + 90).map(String);
+    st.push(env.DB.prepare(`DELETE FROM folders WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part));
+  }
+  if (st.length) await env.DB.batch(st);
+  memo.clear();
+  return { ok: true };
+}
+
+// Verzeichnis-Abbild: Moritz' Gerät lädt es gepackt hoch, Familiengeräte holen es in einem Stück
+async function putIndex(req, env) {
+  await admin(req, env);
+  const buf = await req.arrayBuffer();
+  if (buf.byteLength > 24 * 1024 * 1024) throw fail(413, 'Verzeichnis zu groß');
+  await env.IDX.put('index', buf);
+  await setCfg(env, { idx_at: +req.headers.get('X-At') || Date.now() });
+  return { ok: true };
+}
+async function getIndex(req, env) {
+  await device(req, env);
+  const v = await env.IDX.get('index', 'stream');
+  if (!v) throw fail(404, 'Noch kein Verzeichnis');
+  return new Response(v, {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' },
+    encodeBody: 'manual',
+  });
+}
+
+// Änderungen seit dem letzten Stand – nur aus dem Bildarchiv, alles andere nur als „weg“
+async function changes(req, env) {
+  await device(req, env);
+  const { token: pageToken } = await req.json();
+  const t = await googleToken(env, await cfg(env));
+  const q = new URLSearchParams({
+    pageToken: String(pageToken || ''), pageSize: '300', includeRemoved: 'true', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
+    fields: `nextPageToken,newStartPageToken,changes(removed,fileId,file(${FILE_FIELDS},trashed))`,
+  });
+  const r = await fetch(`${DRIVE}/changes?${q}`, { headers: { Authorization: `Bearer ${t.t}` } });
+  if (r.status === 404 || r.status === 410) return { gone: true };
+  if (!r.ok) throw fail(502, `Drive ${r.status}`);
+  const d = await r.json();
+  // Ordnerliste fehlt noch (Moritz' Gerät hat sie nicht gemeldet): lieber nichts liefern als falsch filtern
+  if (!(await cached('anyFolder', 60_000, () => env.DB.prepare('SELECT 1 AS x FROM folders LIMIT 1').first()))) throw fail(503, 'Noch nicht vorbereitet');
+  const ok = await inArchive(env, d.changes.map((x) => x.file?.parents?.[0]));
+  // neue Unterordner (auch verschachtelte) gehören dazu
+  const fresh = [];
+  for (let again = true; again;) {
+    again = false;
+    for (const x of d.changes) {
+      const f = x.file;
+      if (f && !f.trashed && f.mimeType === FOLDER && !ok.has(f.id) && ok.has(f.parents?.[0])) { ok.add(f.id); fresh.push(f.id); again = true; }
+    }
+  }
+  if (fresh.length) await env.DB.batch(insertFolders(env, fresh));
+  const out = d.changes.map((x) => (!x.removed && x.file && ok.has(x.file.parents?.[0]) ? x : { removed: true, fileId: x.fileId }));
+  return { changes: out, next: d.nextPageToken || '', newStart: d.newStartPageToken || '' };
+}
+
+// gemeinsame Favoriten (Datei im versteckten App-Ordner von Moritz' Drive)
+async function favs(req, env) {
+  await device(req, env);
+  const b = await req.json();
+  const t = await googleToken(env, await cfg(env));
+  const H = { Authorization: `Bearer ${t.t}` };
+  const l = await fetch(`${DRIVE}/files?spaces=appDataFolder&fields=files(id)&q=${encodeURIComponent("name = 'favoriten.json'")}`, { headers: H }).then((x) => x.json());
+  const id = l.files?.[0]?.id;
+  if (!b.data) {
+    if (!id) return { data: null };
+    const r = await fetch(`${DRIVE}/files/${id}?alt=media`, { headers: H });
+    return { data: r.ok ? await r.json().catch(() => null) : null };
+  }
+  const ids = Array.isArray(b.data.ids) ? b.data.ids.map(String).slice(0, 100_000) : [];
+  const body = JSON.stringify({ at: +b.data.at || Date.now(), ids });
+  if (id) {
+    const r = await fetch(`${UPLOAD}/files/${id}?uploadType=media`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body });
+    if (!r.ok) throw fail(502, 'Favoriten nicht gespeichert');
+    return { ok: true };
+  }
+  const bd = 'ba' + rand(9);
+  const meta = JSON.stringify({ name: 'favoriten.json', parents: ['appDataFolder'] });
+  const r = await fetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, {
+    method: 'POST',
+    headers: { ...H, 'Content-Type': `multipart/related; boundary=${bd}` },
+    body: `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`,
+  });
+  if (!r.ok) throw fail(502, 'Favoriten nicht gespeichert');
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------- Bilder und Videos
 // Adresse: /t/<Geräte-ID>.<Signatur>/<Datei-ID>/<Größe>  bzw.  /v/<Geräte-ID>.<Signatur>/<Datei-ID>
 async function mediaAuth(env, s) {
   const [id, sig] = String(s || '').split('.');
   const c = await cached('cfg', 60_000, () => cfg(env));
   if (!c.media || !id || sig !== (await hmac(c.media, id))) throw fail(401, '');
-  const d = await cached('dev:' + id, 60_000, () => env.DB.prepare('SELECT revoked FROM devices WHERE id = ?').bind(id).first());
+  const d = await cached('dev:' + id, 60_000, () => env.DB.prepare('SELECT revoked, admin FROM devices WHERE id = ?').bind(id).first());
   if (!d || d.revoked) throw fail(401, '');
-  return c;
+  return { c, admin: !!d.admin };
+}
+// Familiengeräte: nur Dateien, deren Ordner zum Bildarchiv gehört
+async function checkParent(env, parent) {
+  const ok = await cached('f:' + parent, 300_000, async () => (await inArchive(env, [parent])).has(parent));
+  if (!ok) throw fail(403, '');
 }
 
 async function thumb(p, env) {
   const [, , a, fid, sz] = p.split('/');
-  const c = await mediaAuth(env, a);
+  const { c, admin: adm } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
   const size = Math.min(2560, Math.max(50, +sz || 400));
   const t = await googleToken(env, c);
   const auth = { Authorization: `Bearer ${t.t}` };
-  const m = await fetch(`${DRIVE}/files/${fid}?fields=thumbnailLink&supportsAllDrives=true`, { headers: auth });
+  const m = await fetch(`${DRIVE}/files/${fid}?fields=thumbnailLink,parents&supportsAllDrives=true`, { headers: auth });
   if (!m.ok) return new Response(null, { status: m.status === 404 ? 404 : 502 });
-  const link = (await m.json()).thumbnailLink;
+  const meta = await m.json();
+  if (!adm) await checkParent(env, meta.parents?.[0]);
+  const link = meta.thumbnailLink;
   if (!link) return new Response(null, { status: 404 });
   const u = link.replace(/=s\d+(-[\w-]*)?$/, '') + '=s' + size;
   let r = await fetch(u, { headers: auth });
@@ -247,10 +390,17 @@ async function thumb(p, env) {
 
 async function video(req, p, env) {
   const [, , a, fid] = p.split('/');
-  const c = await mediaAuth(env, a);
+  const { c, admin: adm } = await mediaAuth(env, a);
   if (!/^[\w-]+$/.test(fid || '')) throw fail(400, '');
   const t = await googleToken(env, c);
   const h = { Authorization: `Bearer ${t.t}` };
+  if (!adm) {
+    const parent = await cached('p:' + fid, 600_000, async () => {
+      const m = await fetch(`${DRIVE}/files/${fid}?fields=parents&supportsAllDrives=true`, { headers: h });
+      return m.ok ? (await m.json()).parents?.[0] || '' : '';
+    });
+    await checkParent(env, parent);
+  }
   const range = req.headers.get('Range');
   if (range) h.Range = range;
   const r = await fetch(`${DRIVE}/files/${fid}?alt=media&supportsAllDrives=true`, { headers: h });
@@ -272,6 +422,11 @@ const ROUTES = {
   'POST /devices': devices,
   'POST /devices/revoke': revoke,
   'POST /devices/rename': rename,
+  'POST /devices/remove': remove,
+  'POST /folders': setFolders,
+  'POST /index': putIndex,
+  'POST /f/changes': changes,
+  'POST /f/favs': favs,
   'POST /config': setRoot,
   'GET /': async (req, env) => {
     const c = await cfg(env);
@@ -288,6 +443,7 @@ export default {
       let res;
       if (req.method === 'GET' && p.startsWith('/t/')) res = await thumb(p, env);
       else if (req.method === 'GET' && p.startsWith('/v/')) res = await video(req, p, env);
+      else if (req.method === 'GET' && p === '/index') res = await getIndex(req, env);
       else {
         const fn = ROUTES[`${req.method} ${p}`];
         if (!fn) throw fail(404, 'Unbekannt');

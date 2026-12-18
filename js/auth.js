@@ -47,7 +47,7 @@ function keep(t, ms) {
 export async function ensureToken() {
   const t = getToken();
   if (t) return t;
-  if (!devKey) throw new AuthError('Nicht angemeldet');
+  if (!devKey || isFamily()) throw new AuthError('Nicht angemeldet');
   return refresh();
 }
 
@@ -69,13 +69,17 @@ export const api = (path, body) => post(path, body, true);
 
 let inflight = null;
 let timer = 0;
+let lastRefresh = 0;
+export const deviceAuth = () => `Device ${devKey}`;
 export function refresh() {
   if (!devKey) return Promise.reject(new AuthError('Nicht freigeschaltet'));
   inflight ||= (async () => {
     try {
       const d = await post('/token', {}, true);
-      keep(d.access_token, (d.expires_in || 3000) * 1000);
-      info = { name: d.name, admin: d.admin, media: d.media, rootId: d.rootId, rootName: d.rootName };
+      lastRefresh = Date.now();
+      // Familiengeräte bekommen keinen Google-Schlüssel – alles läuft über den Schlüssel-Dienst
+      if (d.access_token) keep(d.access_token, (d.expires_in || 3000) * 1000);
+      info = { name: d.name, admin: d.admin, media: d.media, rootId: d.rootId, rootName: d.rootName, idxAt: d.idxAt || 0 };
       localStorage.setItem('ba_devinfo', JSON.stringify(info));
       schedule();
       emit();
@@ -93,11 +97,12 @@ export function refresh() {
 // rechtzeitig vor Ablauf erneuern; nach dem Zurückholen aus dem Hintergrund sofort prüfen
 function schedule() {
   clearTimeout(timer);
-  if (!devKey) return;
+  if (!devKey || !info?.admin) return;
   timer = setTimeout(() => refresh().catch(() => {}), Math.min(3600_000, Math.max(30_000, expires - Date.now() - 5 * 60_000)));
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && devKey && expires - Date.now() < 10 * 60_000) refresh().catch(() => {});
+  if (document.visibilityState !== 'visible' || !devKey) return;
+  if (info?.admin ? expires - Date.now() < 10 * 60_000 : Date.now() - lastRefresh > 10 * 60_000) refresh().catch(() => {});
 });
 if (devKey) schedule();
 

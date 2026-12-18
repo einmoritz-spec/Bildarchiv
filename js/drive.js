@@ -1,5 +1,6 @@
 // Zugriff auf die Google-Drive-API (nur lesen + versteckter App-Ordner für Favoriten).
-import { ensureToken, invalidate, isDevice, AuthError } from './auth.js';
+import { ensureToken, invalidate, isDevice, isFamily, api, deviceAuth, devInfo, AuthError } from './auth.js';
+import { WORKER } from './config.js';
 
 export { AuthError };
 
@@ -163,6 +164,7 @@ export async function startToken() {
 
 // Liefert alle Änderungen seit token. Wirft {gone:true}, wenn der Token zu alt ist.
 export async function changesSince(token) {
+  if (isFamily()) return familyChanges(token);
   const changes = [];
   let pageToken = token;
   for (;;) {
@@ -185,6 +187,7 @@ export async function changesSince(token) {
 // Frische Vorschaulinks für alle Bilder eines Ordners (eine Anfrage statt vieler)
 export async function folderThumbs(parentId) {
   const out = new Map();
+  if (isFamily()) return out;
   let pageToken;
   do {
     const d = await json(`${API}/files?${qs({
@@ -202,12 +205,18 @@ export async function folderThumbs(parentId) {
 
 // Frischer Vorschaulink für eine Datei (die Links laufen nach einigen Stunden ab)
 export async function freshThumb(id) {
+  if (isFamily()) return '';
   const d = await json(`${API}/files/${id}?${qs({ supportsAllDrives: 'true', fields: 'thumbnailLink' })}`);
   return d.thumbnailLink || '';
 }
 
 // Originaldatei als Blob
 export async function download(id) {
+  if (isFamily()) {
+    const f = await fetch(`${WORKER}/v/${devInfo().media}/${id}`).catch(() => null);
+    if (!f?.ok) throw new Error('Download fehlgeschlagen');
+    return f.blob();
+  }
   const r = await req(`${API}/files/${id}?alt=media&supportsAllDrives=true`);
   if (!r.ok) throw new Error(`Download fehlgeschlagen (${r.status})`);
   return r.blob();
@@ -218,6 +227,7 @@ const FAV_NAME = 'favoriten.json';
 let favFileId = null;
 
 export async function loadFavs() {
+  if (isFamily()) return (await api('/f/favs', {})).data || null;
   const d = await json(`${API}/files?${qs({
     spaces: 'appDataFolder',
     q: `name = '${FAV_NAME}'`,
@@ -231,6 +241,7 @@ export async function loadFavs() {
 }
 
 export async function saveFavs(data) {
+  if (isFamily()) { await api('/f/favs', { data }); return; }
   const body = JSON.stringify(data);
   if (favFileId) {
     await json(`${UPLOAD}/files/${favFileId}?uploadType=media`, {
@@ -251,4 +262,55 @@ export async function saveFavs(data) {
     body: multipart,
   });
   favFileId = d.id;
+}
+
+// ---------------------------------------------------------------- Familiengeräte
+// Änderungen kommen gefiltert vom Schlüssel-Dienst (nur Dateien aus dem Bildarchiv)
+async function familyChanges(token) {
+  const changes = [];
+  let t = token;
+  for (let i = 0; i < 200; i++) {
+    const d = await api('/f/changes', { token: t });
+    if (d.gone) throw Object.assign(new Error('Token abgelaufen'), { gone: true });
+    changes.push(...d.changes);
+    if (d.newStart) return { changes, token: d.newStart };
+    t = d.next;
+  }
+  throw Object.assign(new Error('Zu viele Änderungen'), { gone: true });
+}
+
+// Ganzes Verzeichnis in einem Stück (Moritz' Gerät hat es vorbereitet)
+export async function familyIndex() {
+  let r;
+  try { r = await fetch(`${WORKER}/index`, { headers: { Authorization: deviceAuth() } }); }
+  catch { throw new Error('Keine Internetverbindung'); }
+  if (r.status === 404) return null;
+  if (r.status === 401) throw new AuthError('Gerät nicht mehr freigeschaltet');
+  if (!r.ok) throw new Error(`Fehler ${r.status}`);
+  return r.text();
+}
+
+// ---------------------------------------------------------------- Verwaltungsgerät
+// Verzeichnis gepackt beim Schlüssel-Dienst ablegen
+export async function uploadIndex(text, at) {
+  const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const r = await fetch(`${WORKER}/index`, {
+    method: 'POST',
+    headers: { Authorization: deviceAuth(), 'Content-Type': 'application/octet-stream', 'X-At': String(at) },
+    body: gz,
+  });
+  if (!r.ok) throw new Error(`Verzeichnis hochladen: ${r.status}`);
+}
+
+// Ordnerliste des Bildarchivs (nur Unterschiede seit dem letzten Mal)
+export async function uploadFolders(ids, prev, reset) {
+  const now = new Set(ids);
+  const add = reset ? [...now] : ids.filter((id) => !prev.has(id));
+  const del = reset ? [] : [...prev].filter((id) => !now.has(id));
+  if (!reset && !add.length && !del.length) return;
+  let first = true;
+  for (let i = 0; i < Math.max(add.length, del.length) || first; i += 900) {
+    await api('/folders', { reset: reset && first, add: add.slice(i, i + 900), remove: del.slice(i, i + 900) });
+    first = false;
+  }
 }

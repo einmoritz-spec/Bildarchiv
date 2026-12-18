@@ -154,12 +154,12 @@ async function adminView(opts) {
       box.innerHTML = d.devices.map((x) => `
         <div class="frow" data-id="${esc(x.id)}">
           <div class="fn2"><b>${esc(x.name)}</b><span>${x.id === d.me ? 'dieses Gerät' : ago(x.seen)}</span></div>
-          ${x.id === d.me ? '' : `<button class="fdel" data-name="${esc(x.name)}">Sperren</button>`}
+          ${x.id === d.me ? '' : `<button class="fdel" data-name="${esc(x.name)}">Entfernen</button>`}
         </div>`).join('');
       box.querySelectorAll('.fdel').forEach((b) => {
         b.onclick = async () => {
-          if (!confirm(`${b.dataset.name} sperren? Das Gerät kann dann keine Bilder mehr sehen.`)) return;
-          try { await auth.api('/devices/revoke', { id: b.closest('.frow').dataset.id }); list(); }
+          if (!confirm(`${b.dataset.name} entfernen? Das Gerät kann dann keine Bilder mehr sehen.`)) return;
+          try { await auth.api('/devices/remove', { id: b.closest('.frow').dataset.id }); list(); }
           catch (e) { err.textContent = e.message; }
         };
       });

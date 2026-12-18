@@ -676,7 +676,7 @@ async function syncFavs() {
 const thumbFolders = new Map();
 let thumbActive = 0;
 function thumbError(it, retry) {
-  if (DEMO) return;
+  if (DEMO || auth.isFamily()) return;
   if (it._retried && Date.now() - it._retried < 30 * 60_000) {
     // frischer Link lädt trotzdem nicht: ab jetzt Vorschaubilder über den Schlüssel-Dienst
     if (auth.isDevice() && !S.proxy && auth.devInfo().media) {
@@ -807,6 +807,7 @@ function saveIndex() {
 
 // ---------------------------------------------------------------- Einlesen
 async function reindex(background) {
+  if (auth.isFamily()) return loadSnapshot();
   if (S.indexing || DEMO) return;
   S.indexing = true;
   S.indexProgress = { files: 0, folders: 0 };
@@ -835,6 +836,7 @@ async function reindex(background) {
     apply(res);
     render(true);
     await saveIndex();
+    publish(true);
   } catch (e) {
     S.indexing = false;
     if (e instanceof drive.AuthError) { pendingSync = true; showLoginHint(); }
@@ -843,6 +845,72 @@ async function reindex(background) {
   } finally {
     document.body.classList.remove('busy');
     updateCount();
+  }
+}
+
+// Familiengeräte: ganzes Verzeichnis in einem Stück vom Schlüssel-Dienst
+async function loadSnapshot() {
+  if (S.indexing || DEMO) return;
+  let ok = false;
+  S.indexing = true;
+  document.body.classList.add('busy');
+  updateCount();
+  try {
+    const text = await drive.familyIndex();
+    if (!text) {
+      if (!S.files.length) toast('Die Bilder werden noch vorbereitet – bitte später noch einmal öffnen');
+      return;
+    }
+    const data = JSON.parse(text);
+    if (data.rootId !== S.rootId) {
+      if (!S.files.length) toast('Die Bilder werden noch vorbereitet – bitte später noch einmal öffnen');
+      return;
+    }
+    S.indexedAt = data.at || Date.now();
+    S.changeToken = data.ct || '';
+    S.indexing = false;
+    apply(data);
+    render(true);
+    await store.set('index', text).catch(() => {});
+    ok = true;
+  } catch (e) {
+    if (e instanceof drive.AuthError) return;
+    toast('Einlesen fehlgeschlagen: ' + e.message);
+  } finally {
+    S.indexing = false;
+    document.body.classList.remove('busy');
+    updateCount();
+  }
+  // was seit dem Abbild dazugekommen ist
+  if (ok) syncChanges();
+}
+
+// Verwaltungsgerät: Verzeichnis für die Familie beim Schlüssel-Dienst ablegen.
+// Ordnerliste bei jeder Änderung, das ganze Verzeichnis nach dem Einlesen bzw. höchstens alle 3 Tage.
+let publishing = false;
+async function publish(full) {
+  if (!auth.isAdmin() || publishing || S.indexing || !S.files.length || !S.rootId) return;
+  publishing = true;
+  try {
+    const ids = [S.rootId, ...[...S.folders.keys()].filter((id) => id !== S.rootId)];
+    const prev = await store.get('pubFolders').catch(() => null);
+    const reset = !prev || prev.root !== S.rootId;
+    await drive.uploadFolders(ids, new Set(reset ? [] : prev.ids), reset);
+    await store.set('pubFolders', { root: S.rootId, ids });
+    const last = +localStorage.getItem('ba_pub') || 0;
+    if (full || reset || !auth.devInfo().idxAt || Date.now() - last > 3 * 86400_000) {
+      const folders = [];
+      for (const f of S.folders.values()) if (f.id !== S.rootId) folders.push({ id: f.id, n: f.n, p: f.p });
+      const files = S.files.map(({ id, n, p, t, te, tc, w, h, v, d }) => ({ id, n, p, t, te, tc, w, h, v, d }));
+      const text = JSON.stringify({ rootId: S.rootId, rootName: S.rootName, at: S.indexedAt, ct: S.changeToken, folders, files });
+      await drive.uploadIndex(text, S.indexedAt);
+      localStorage.setItem('ba_pub', Date.now());
+      auth.devInfo().idxAt = S.indexedAt;
+    }
+  } catch (e) {
+    console.warn('Familie:', e);
+  } finally {
+    publishing = false;
   }
 }
 
@@ -896,6 +964,7 @@ async function syncChanges() {
       render(true);
     }
     await saveIndex();
+    publish(false);
   } catch (e) {
     S.indexing = false;
     if (e.gone) full = true;
@@ -984,6 +1053,8 @@ function showPair() {
 // Familiengeräte bekommen eine vereinfachte Oberfläche
 function applyMode() {
   document.body.classList.toggle('family', auth.isFamily());
+  // Familiengeräte laden Vorschaubilder immer über den Schlüssel-Dienst
+  if (auth.isFamily()) S.proxy = true;
   document.body.classList.toggle('owner', !auth.isFamily() && (auth.isAdmin() || !!localStorage.getItem('ba_consented')));
 }
 
@@ -1072,7 +1143,7 @@ function onToken() {
   if (pendingSync) {
     pendingSync = false;
     syncChanges();
-  }
+  } else if (auth.isAdmin() && !auth.devInfo().idxAt) publish(true);
   syncFavs();
 }
 
