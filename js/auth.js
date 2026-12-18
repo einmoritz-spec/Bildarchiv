@@ -62,6 +62,7 @@ async function post(path, body, withKey = false) {
     throw new Error('Keine Internetverbindung');
   }
   const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && withKey && devKey) { unpair(); throw new AuthError('Gerät nicht mehr freigeschaltet'); }
   if (!r.ok) throw Object.assign(new Error(d.error || `Fehler ${r.status}`), { status: r.status });
   return d;
 }
@@ -199,9 +200,9 @@ export function setupOwner(opts) {
       callback: async (r) => {
         if (r.error) { rej(new Error(r.error === 'access_denied' ? 'Zugriff nicht erlaubt' : r.error)); return; }
         try {
-          const d = await post('/setup', { code: r.code, ...opts });
+          const d = await post('/setup', { code: r.code, ...opts }, !!devKey);
           if (d.again) { res({ again: true }); return; }
-          setDevice(d.deviceKey);
+          if (d.deviceKey) setDevice(d.deviceKey);
           await refresh();
           res({ ok: true });
         } catch (e) { rej(e); }
@@ -222,7 +223,6 @@ export function invalidate() {
 }
 
 export async function signOut() {
-  const t = token;
   const wasDevice = !!devKey;
   if (wasDevice) {
     // eigenes Gerät beim Schlüssel-Dienst abmelden
@@ -232,5 +232,4 @@ export async function signOut() {
   invalidate();
   localStorage.removeItem('ba_consented');
   localStorage.removeItem('ba_email');
-  if (t && window.google?.accounts?.oauth2 && !wasDevice) google.accounts.oauth2.revoke(t, () => {});
 }

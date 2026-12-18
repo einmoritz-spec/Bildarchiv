@@ -1,5 +1,5 @@
 // Zugriff auf die Google-Drive-API (nur lesen + versteckter App-Ordner für Favoriten).
-import { ensureToken, invalidate, isDevice, isFamily, api, deviceAuth, devInfo, AuthError } from './auth.js';
+import { ensureToken, invalidate, isDevice, isFamily, api, deviceAuth, devInfo, unpair, AuthError } from './auth.js';
 import { WORKER } from './config.js';
 
 export { AuthError };
@@ -285,7 +285,7 @@ export async function familyIndex() {
   try { r = await fetch(`${WORKER}/index`, { headers: { Authorization: deviceAuth() } }); }
   catch { throw new Error('Keine Internetverbindung'); }
   if (r.status === 404) return null;
-  if (r.status === 401) throw new AuthError('Gerät nicht mehr freigeschaltet');
+  if (r.status === 401) { unpair(); throw new AuthError('Gerät nicht mehr freigeschaltet'); }
   if (!r.ok) throw new Error(`Fehler ${r.status}`);
   return r.text();
 }

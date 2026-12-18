@@ -62,14 +62,15 @@ async function cached(key, ms, fn) {
 
 // ---------------------------------------------------------------- Google-Zugang
 let memTok = null;
-let renewing = null;
 // bad: Schlüssel, den Google gerade abgelehnt hat – der wird nie wieder herausgegeben
 async function googleToken(env, c, minLeft = 120_000, bad = '') {
   if (memTok && memTok.t !== bad && memTok.exp > Date.now() + minLeft) return memTok;
   if (c.at && c.at !== bad && +c.at_exp > Date.now() + minLeft) return (memTok = { t: c.at, exp: +c.at_exp });
-  // viele gleichzeitige Anfragen erneuern nur einmal
-  renewing ||= renewToken(env, c).finally(() => { renewing = null; });
-  return renewing;
+  // hat eine andere Anfrage inzwischen erneuert (oder ist die Verbindung getrennt)? Frisch nachsehen.
+  const f = await cfg(env);
+  if (f.at && f.at !== bad && f.at !== c.at && +f.at_exp > Date.now() + minLeft) return (memTok = { t: f.at, exp: +f.at_exp });
+  if (f.broken) throw fail(503, 'Google-Verbindung getrennt – Moritz muss sie neu verbinden');
+  return renewToken(env, f);
 }
 async function renewToken(env, c) {
   if (!c.refresh) throw fail(503, 'Noch nicht eingerichtet');
@@ -161,6 +162,10 @@ async function setup(req, env) {
   if (b.rootId) Object.assign(next, { rootId: b.rootId, rootName: b.rootName || '' });
   await setCfg(env, next);
   memTok = null;
+  memo.clear();
+  // Neu verbinden von einem schon freigeschalteten Verwaltungsgerät: kein zweites Gerät anlegen
+  const known = await device(req, env).catch(() => null);
+  if (known?.admin) return { keep: true };
   const dev = await newDevice(env, b.name || 'Moritz', true);
   return { deviceKey: dev.key };
 }
@@ -576,7 +581,7 @@ const ROUTES = {
   'POST /config': setRoot,
   'GET /': async (req, env) => {
     const c = await cfg(env);
-    return { ok: true, ready: !!c.refresh && !c.broken };
+    return { ok: true, ready: !!c.refresh && !c.broken, broken: !!c.broken };
   },
 };
 

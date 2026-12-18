@@ -120,6 +120,10 @@ async function adminView(opts) {
   $('#family .ftitle').textContent = 'Familie';
   const body = $('#family .fbody');
   body.innerHTML = `
+    <div class="fbroken" id="fbroken" hidden>
+      <span>Google-Verbindung getrennt</span>
+      <button class="fbtn" id="frecon">Neu verbinden</button>
+    </div>
     <form class="fadd" id="fadd" autocomplete="off">
       <input id="fcode" maxlength="6" placeholder="Code" autocapitalize="characters" autocorrect="off" spellcheck="false">
       <input id="fwho" placeholder="Name" list="fnames">
@@ -129,6 +133,21 @@ async function adminView(opts) {
     <div class="ferr" id="ferr"></div>
     <div class="flist" id="flist"><div class="chl">…</div></div>`;
   const err = $('#ferr');
+  // Dauerzugang beim Schlüssel-Dienst getrennt: ohne ihn sieht die Familie nur graue Kästen
+  if (!opts.demo) fetch(WORKER + '/').then((r) => r.json()).then((d) => { $('#fbroken').hidden = !d.broken; }).catch(() => {});
+  $('#frecon').onclick = () => {
+    err.textContent = '';
+    $('#frecon').disabled = true;
+    auth.setupOwner({ rootId: opts.rootId, rootName: opts.rootName })
+      .then((r) => {
+        if (r.again) { err.textContent = 'Bitte noch einmal tippen'; return; }
+        $('#fbroken').hidden = true;
+        err.innerHTML = '<span class="fokmsg">Wieder verbunden</span>';
+        opts.onReady?.();
+      })
+      .catch((e) => { err.textContent = e.message; })
+      .finally(() => { const b = $('#frecon'); if (b) b.disabled = false; });
+  };
   $('#fcode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); });
   $('#fadd').onsubmit = async (e) => {
     e.preventDefault();

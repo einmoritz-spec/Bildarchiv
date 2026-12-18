@@ -196,7 +196,18 @@ const viewer = new Viewer($('#viewer'), {
 let wasDevice = auth.isDevice();
 auth.onChange(() => {
   applyMode();
-  if (wasDevice && !auth.isDevice()) { wasDevice = false; showPair(); return; }
+  if (wasDevice && !auth.isDevice()) {
+    // Gerät wurde entfernt: nichts bleibt zurück, es erscheint wieder der Freischalt-Code
+    wasDevice = false;
+    started = false;
+    store.set('index', null).catch(() => {});
+    S.rootId = '';
+    ['ba_root', 'ba_rootName', 'ba_favs', 'ba_proxy'].forEach((k) => localStorage.removeItem(k));
+    apply({ folders: [], files: [] });
+    render(true);
+    showPair();
+    return;
+  }
   wasDevice = auth.isDevice();
   if (started && auth.isDevice()) checkRoot();
 });
@@ -878,7 +889,7 @@ function saveIndex() {
 // ---------------------------------------------------------------- Einlesen
 async function reindex(background) {
   if (auth.isFamily()) return loadSnapshot();
-  if (S.indexing || DEMO) return;
+  if (S.indexing || DEMO || !S.rootId) return;
   S.indexing = true;
   S.indexProgress = { files: 0, folders: 0 };
   document.body.classList.add('busy');
@@ -1477,6 +1488,8 @@ async function boot() {
   if (!auth.isDevice() && !auth.getToken() && !localStorage.getItem('ba_consented')) { showPair(); return; }
   await gis;
   startApp();
+  // Verwaltungsgerät: getrennte Google-Verbindung gleich melden (sonst sieht die Familie nur graue Kästen)
+  if (auth.isAdmin()) fetch(WORKER + '/').then((r) => r.json()).then((d) => { if (d.broken) toast('Google-Verbindung getrennt – unter Familie neu verbinden'); }).catch(() => {});
 }
 
 if ('serviceWorker' in navigator && !DEMO && location.protocol === 'https:') {

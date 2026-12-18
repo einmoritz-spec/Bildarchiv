@@ -352,6 +352,9 @@ body.family #loginbtn { display: none; }
 .fadd .fbtn { padding: 0 16px; height: 44px; }
 @media (max-width: 460px) { #fcode { flex: 1 1 100%; width: auto; } .fadd .fbtn { flex: 1 1 100%; } }
 .ferr { color: #e07a6a; font-size: 13px; min-height: 18px; }
+.fbroken { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 14px; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, #e07a6a 14%, transparent); color: #e07a6a; font-weight: 600; font-size: 14px; }
+.fbroken[hidden] { display: none; }
+.fbroken .fbtn { padding: 8px 14px; }
 .fokmsg { color: var(--acc); font-weight: 600; }
 .flist { display: flex; flex-direction: column; }
 .frow { display: flex; align-items: center; gap: 10px; padding: 11px 2px; border-top: 1px solid var(--line); }
