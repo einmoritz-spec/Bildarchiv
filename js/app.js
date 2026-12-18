@@ -182,7 +182,7 @@ const viewer = new Viewer($('#viewer'), {
   onFav: toggleFav,
   folderPath: (it) => folderPath(it.p),
   title: viewTitle,
-  onFolder: (it) => { closeViewerNow(); openFolder(it.p, history.state?.v); },
+  onFolder: (it) => openFolder(it.p),
   download,
   share,
   videoUrl: (it) => {
@@ -224,40 +224,64 @@ auth.onChange(() => {
 });
 
 // ---- Verlauf: Zurück-Geste/-Taste
-// Ordner werden so in den Verlauf gelegt, dass „Zurück“ immer in den übergeordneten Ordner führt.
-function openFolder(id, replace = false) {
-  const target = S.folders.get(id);
-  if (!target) return;
+// Der Verlauf ist immer so gestapelt: [Startseite] → [Reiter] → [Unterordner …] → [Bild/Suche/Auswahl].
+// Zurück führt damit immer eine Ebene höher: Bild zu, Ordner hoch, aus jedem Reiter erst zur
+// Startseite – erst von dort schließt Zurück die App.
+function stackOf(tab, fid) {
+  if (tab === 'favoriten') return ['#/favoriten'];
+  if (tab !== 'ordner') return [];
   const chain = [];
-  for (let f = target; f; f = f.p ? S.folders.get(f.p) : null) chain.unshift(f.id);
-  const cur = S.tab === 'ordner' && !replace ? S.folderId : null;
-  let i = 0;
-  if (cur && chain.includes(cur)) i = chain.indexOf(cur) + 1;
-  if (i >= chain.length) return;
-  const first = i;
-  for (; i < chain.length; i++) {
-    const st = { f: chain[i], pp: i > 0 && (i > first || !!cur) };
-    if (replace && i === first) history.replaceState(st, '', `#/ordner/${chain[i]}`);
-    else history.pushState(st, '', `#/ordner/${chain[i]}`);
+  for (let f = S.folders.get(fid || S.rootId); f; f = f.p ? S.folders.get(f.p) : null) chain.unshift(f.id);
+  return chain.length ? chain.map((id) => `#/ordner/${id}`) : ['#/ordner'];
+}
+let navBusy = false;
+function overlays() {
+  const st = history.state || {};
+  return (st.v ? 1 : 0) + (st.s ? 1 : 0) + (st.sel ? 1 : 0);
+}
+async function navTo(tab, fid) {
+  if (navBusy) return;
+  const cur = stackOf(S.tab, S.folderId), want = stackOf(tab, fid);
+  let k = 0;
+  while (k < cur.length && k < want.length && cur[k] === want[k]) k++;
+  const pop = cur.length - k + overlays();
+  navBusy = true;
+  if (pop) {
+    const done = new Promise((r) => addEventListener('popstate', r, { once: true }));
+    history.go(-pop);
+    await done;
   }
+  for (let i = k; i < want.length; i++) history.pushState({ d: i + 1 }, '', want[i]);
   route();
+  setTimeout(() => { navBusy = false; }, 0);
+}
+// Beim Start (auch nach Neuladen mitten in einem Ordner) den Stapel neu aufbauen
+let histReady = false;
+function initHistory() {
+  if (histReady) return;
+  histReady = true;
+  const h = location.hash.replace(/^#\/?/, '').split('/');
+  const tab = h[0] === 'ordner' || h[0] === 'favoriten' ? h[0] : 'zeit';
+  history.replaceState({ d: 0 }, '', '#/zeit');
+  stackOf(tab, h[1]).forEach((u, i) => history.pushState({ d: i + 1 }, '', u));
+}
+
+function openFolder(id) {
+  if (!S.folders.has(id)) return;
+  navTo('ordner', id);
 }
 
 function folderUp() {
-  const f = S.folders.get(S.folderId);
-  if (!f?.p || !S.folders.has(f.p)) return;
-  if (history.state?.pp) history.back();
-  else { history.replaceState({ f: f.p }, '', `#/ordner/${f.p}`); route(); }
+  if (S.tab === 'ordner') history.back();
 }
 
 function openTab(t) {
-  if (t === 'ordner') openFolder(S.lastFolder || S.rootId);
-  else go(`#/${t}`);
+  if (t === 'ordner') navTo('ordner', S.lastFolder || S.rootId);
+  else navTo(t);
 }
 
 function go(hash) {
-  if (location.hash === hash) route();
-  else location.hash = hash;
+  navTo(hash.replace(/^#\/?/, '').split('/')[0] || 'zeit');
 }
 
 function route() {
@@ -600,7 +624,7 @@ const sgrid = new Grid($('#sres'), {
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
-  onFolder: (fo) => { closeSearchNow(); openFolder(fo.id, !!history.state?.s); },
+  onFolder: (fo) => openFolder(fo.id),
   onError: thumbError,
 });
 
@@ -1323,10 +1347,12 @@ async function startApp() {
     S.indexedAt = cached.at || 0;
     S.changeToken = cached.ct || '';
     apply(cached);
+    initHistory();
     route();
     pendingSync = true; // Änderungen holen kostet nur eine kleine Anfrage
   } else {
     apply({ folders: [], files: [] });
+    initHistory();
     route();
     pendingSync = true;
   }
@@ -1446,15 +1472,13 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && S.tab === 'ordner' && !document.body.classList.contains('sidecol')) {
     const rows = [...document.querySelectorAll('#sidebar .tr')];
     const i = rows.findIndex((r) => r.classList.contains('on')) + (e.key === 'ArrowDown' ? 1 : -1);
-    if (rows[i]) openFolder(rows[i].dataset.id, true);
+    if (rows[i]) openFolder(rows[i].dataset.id);
     e.preventDefault();
     return;
   }
   if (e.key === 'Escape' && grid.sel?.size) { grid.clearSel(); return; }
   if (e.key === 'Escape') {
-    if (S.tab === 'ordner') {
-      folderUp();
-    } else history.back();
+    if (S.tab !== 'zeit') history.back();
     return;
   }
   if (e.key === 'f') { e.preventDefault(); openSearch(); return; }
@@ -1473,6 +1497,7 @@ document.querySelectorAll('#tabs a').forEach((a) => {
   };
 });
 $('#bsearch').onclick = openSearch;
+$('.logo').onclick = (e) => { e.preventDefault(); navTo('zeit'); };
 $('#bshow').onclick = slideshow;
 $('#brefresh').onclick = () => {
   if (auth.hasAuth() || DEMO) reindex(S.files.length > 0);
@@ -1549,6 +1574,7 @@ window.addEventListener('popstate', () => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (navBusy) return;
   route();
   if (S.tab === 'ordner') S.lastFolder = S.folderId;
 });
@@ -1565,6 +1591,7 @@ async function boot() {
     apply(d);
     S.favs = new Set(S.byDate.filter((_, i) => i % 97 === 0).map((f) => f.id));
     S.favLists = [['Oma', 61], ['Mama', 83], ['Papa', 131]].map(([name, k]) => ({ name, ids: new Set(S.byDate.filter((_, i) => i % k === 5).map((f) => f.id)) }));
+    initHistory();
     route();
     return;
   }
