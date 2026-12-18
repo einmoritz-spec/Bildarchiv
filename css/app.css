@@ -558,9 +558,13 @@ body.family #viewer .vext { display: none !important; }
 .sinfo .vn i { font-size: 22px; font-weight: 300; }
 .sinfo .vd { font-size: 14.5px; color: #d0d1d5; margin-top: 2px; }
 @media (min-width: 761px) {
-  #viewer.story .sbars { left: 50%; right: auto; width: min(640px, 70vw); transform: translateX(-50%); top: 16px; }
-  #viewer.story .sx { left: 22px; top: 22px; }
-  #viewer.story .sbot { padding: 140px 26px 28px 32px; }
+  #viewer.story .sbars { left: 28px; right: 28px; top: 18px; gap: 6px; }
+  .sbars span { height: 4px; }
+  #viewer.story .sx { left: 22px; top: 36px; }
+  .sx, .sb { width: 54px; height: 54px; }
+  .sx svg, .sb svg { width: 25px; height: 25px; }
+  .sbtns { gap: 12px; }
+  #viewer.story .sbot { padding: 140px 22px 26px 32px; }
   .sinfo .vn { font-size: 34px; }
   .sinfo .vn i { font-size: 28px; }
   .sinfo .vd { font-size: 17px; }
@@ -572,4 +576,17 @@ body.family #viewer .vext { display: none !important; }
   .sinfo .vn { font-size: 23px; }
   .sinfo .vn i { font-size: 20px; }
   .sinfo .vd { font-size: 14px; }
+}
+@media (min-width: 1800px) {
+  #viewer.story .sbars { left: 40px; right: 40px; top: 24px; gap: 8px; }
+  .sbars span { height: 5px; border-radius: 3px; }
+  #viewer.story .sx { left: 32px; top: 50px; }
+  .sx, .sb { width: 64px; height: 64px; }
+  .sx svg, .sb svg { width: 29px; height: 29px; }
+  .sbtns { gap: 14px; }
+  #viewer.story .sbot { padding: 200px 32px 36px 44px; }
+  .sinfo .vo { font-size: 15px; }
+  .sinfo .vn { font-size: 46px; }
+  .sinfo .vn i { font-size: 38px; }
+  .sinfo .vd { font-size: 21px; margin-top: 4px; }
 }
