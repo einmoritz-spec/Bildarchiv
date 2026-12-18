@@ -12,6 +12,7 @@
   --dim: #a1a1a6;
   --acc: #0a66e8;
   --acc-soft: rgba(10, 102, 232, .08);
+  --acc-fill: rgba(10, 102, 232, .16);
   --on-acc: #ffffff;
   --fav: #ff375f;
   --hover: rgba(0, 0, 0, .045);
@@ -38,6 +39,7 @@
     --dim: #636366;
     --acc: #4c9aff;
     --acc-soft: rgba(76, 154, 255, .12);
+    --acc-fill: rgba(76, 154, 255, .22);
     --on-acc: #ffffff;
     --fav: #ff4d6d;
     --hover: rgba(255, 255, 255, .06);
@@ -84,6 +86,19 @@ svg { display: block; }
 }
 #tabs a:hover { color: var(--text); }
 #tabs a.on { background: var(--bar); color: var(--acc); font-weight: 600; }
+/* Reiter als Symbole; der gewählte in Blau und leicht gefüllt */
+#tabs a { position: relative; padding: 0; width: 58px; display: grid; place-items: center; }
+#tabs a svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: fill .15s; }
+#tabs a svg .dot { fill: currentColor; stroke: none; }
+#tabs a.on svg { fill: var(--acc-fill); }
+#tabs a.on svg .nf { fill: none; }
+@media (hover: hover) { #tabs a[data-tip]:hover::after { top: calc(100% + 6px); background: var(--pop); padding: 3px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.2); } }
+/* Logo ohne Kachel, neutral – blau ist nur, was gewählt ist */
+.logo .lg2 { width: 30px; height: 30px; flex: none; }
+.logo svg.lg2 .b { fill: none; stroke: var(--text); opacity: .4; stroke-width: 1.8; }
+.logo svg.lg2 .f { fill: var(--bg); stroke: var(--text); stroke-width: 2; }
+.logo svg.lg2 .m { fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.logo svg.lg2 .s { fill: var(--text); }
 .tools { margin-left: auto; display: flex; align-items: center; gap: 4px; height: var(--head); }
 
 .ib { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; color: var(--mute); }
@@ -425,9 +440,9 @@ body.family #viewer .vext { display: none !important; }
   #subbar { top: calc(var(--head) + env(safe-area-inset-top)); padding: 0 10px 0 4px; }
   #main { top: calc(var(--head) + var(--sub) + env(safe-area-inset-top)); }
   .logo span { display: none; }
-  .logo .lg { width: 28px; height: 28px; }
+  .logo .lg2 { width: 28px; height: 28px; }
   #tabs { flex: 1; gap: 0; min-width: 0; }
-  #tabs a { padding: 0 10px; font-size: 14.5px; flex: none; }
+  #tabs a { width: 52px; flex: none; }
   .tools { gap: 0; }
   #brefresh, #bfolder, #blogout, #bshow, body.owner #bfamily { display: none; }
   #bmenu { display: grid; }
@@ -505,7 +520,7 @@ body.family #viewer .vext { display: none !important; }
 
 /* schmale (ältere) Handys: Reiter dürfen nicht unter die Knöpfe rutschen */
 @media (max-width: 400px) {
-  #tabs a { padding: 0 7px; font-size: 14px; }
+  #tabs a { width: 46px; }
   #top { gap: 6px; }
   .ib { width: 42px; }
 }
