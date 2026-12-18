@@ -118,6 +118,32 @@ function apply(data) {
   S.years = [...new Set(S.months.map((m) => m.y))];
 }
 
+// ---- Anlass zu einem Bild: „12-Weihnachten“ → „Weihnachten 2010“
+// Ordner ohne eigenen Anlass („Fotos 2010“, „DCIM“, „Handy“) werden übersprungen, dann zählt der Ordner darüber.
+const GENERIC = /^(fotos?|bilder?|photos?|pictures?|pics|images?|img|dcim|camera( roll)?|eigene bilder|kamera|handy|smartphone|iphone|whatsapp( images?)?|screenshots?|neuer ordner|new folder|ordner|sonstiges?|diverses|div|misc|allgemein|unsortiert|bearbeitet|ausgewählt|auswahl|original(e)?|raw|jpe?g|export|panorama|videos?|filme?|\d{3}[a-z_]*|\d+)$/i;
+const MONTH_RE = /\b(jan(uar|\.)?|feb(ruar|\.)?|m(ä|ae)rz|apr(il|\.)?|mai|juni?|juli?|aug(ust|\.)?|sep(t(ember|\.)?)?|okt(ober|\.)?|nov(ember|\.)?|dez(ember|\.)?)\b/gi;
+function eventName(n) {
+  if (GENERIC.test(n.trim())) return '';
+  let s = n.replace(/[_]+/g, ' ')
+    .replace(/(19|20)\d\d([-_. ]\d{1,2}){0,2}/g, ' ')  // 2010, 2004-07, 2004-07-12
+    .replace(/\b\d{1,2}[.]\d{1,2}[.]?/g, ' ')          // 24.12.
+    .replace(/^\s*\d{1,3}\s*[-.)]?\s*/, ' ')          // Nummerierung „12-“, „03 “
+    .replace(/\s+/g, ' ').replace(/^[\s\-–.,·/]+|[\s\-–.,·/(]+$/g, '').trim();
+  if (!s || GENERIC.test(s) || !s.replace(MONTH_RE, '').replace(/[\s\-–.,]/g, '')) return '';
+  return s;
+}
+function viewTitle(it) {
+  const y = it.t ? new Date(it.t).getFullYear() : null;
+  let f = S.folders.get(it.p), ev = '';
+  while (f && f.id !== S.rootId && !ev) {
+    f._ev ??= eventName(f.n);
+    ev = f._ev;
+    f = f.p ? S.folders.get(f.p) : null;
+  }
+  if (ev) return y && !ev.includes(String(y)) ? `${ev} ${y}` : ev;
+  return it.t ? `${MONTHS[new Date(it.t).getMonth()]} ${y}` : it.n;
+}
+
 function folderPath(id) {
   const parts = [];
   let f = S.folders.get(id);
@@ -137,7 +163,7 @@ const grid = new Grid(scroller, {
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
   onFolder: (fo) => openFolder(fo.id),
-  onStrip: (c) => viewer.open(c.items, 0),
+  onStrip: (c) => viewer.open(c.items, 0, true),
   stripH: () => (S.mobile ? 176 : 214),
   onError: thumbError,
   onArFix: () => markDirty(),
@@ -149,6 +175,7 @@ const viewer = new Viewer($('#viewer'), {
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   folderPath: (it) => folderPath(it.p),
+  title: viewTitle,
   onFolder: (it) => { closeViewerNow(); openFolder(it.p, history.state?.v); },
   download,
   share,
@@ -1316,9 +1343,9 @@ var pinchT = 0;
 // Großansicht im Verlauf: Zurück schließt sie
 const closeViewerNow = viewer.close.bind(viewer);
 const openViewer = viewer.open.bind(viewer);
-viewer.open = (list, i) => {
+viewer.open = (list, i, mem) => {
   history.pushState({ ...(history.state || {}), v: 1 }, '', location.href);
-  openViewer(list, i);
+  openViewer(list, i, mem);
 };
 viewer.close = () => {
   if (!viewer.isOpen) return;

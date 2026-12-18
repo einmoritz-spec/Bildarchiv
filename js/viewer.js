@@ -14,7 +14,24 @@ const ICON = {
 const SHOW_MS = 5000;
 const dur = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-const fmt = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtDayShort = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
+const fmtTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+// „Samstag, 18. Dezember · 15:28 Uhr“ – das Jahr steht schon im Titel
+function when(t) {
+  if (!t) return '';
+  const d = new Date(t);
+  return `${(innerWidth < 420 ? fmtDayShort : fmtDay).format(d)} · ${fmtTime.format(d)} Uhr`;
+}
+// „Heute vor 16 Jahren“ / „Vor 3 Jahren“
+function ago(t) {
+  const d = new Date(t), now = new Date();
+  const n = now.getFullYear() - d.getFullYear();
+  if (n < 1) return '';
+  const today = d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const j = n === 1 ? 'einem Jahr' : `${n} Jahren`;
+  return today ? `Heute vor ${j}` : `Vor ${j}`;
+}
 
 export class Viewer {
   constructor(root, o) {
@@ -29,7 +46,7 @@ export class Viewer {
       <button class="nav p" data-tip="Zurück">${ICON.prev}</button>
       <button class="nav n" data-tip="Weiter">${ICON.next}</button>
       <div class="vbar">
-        <div class="vinfo"><div class="vn"></div><div class="vm"><span class="vd"></span><a class="vp" href="#"></a></div></div>
+        <div class="vinfo"><div class="vo"></div><a class="vn" href="#"><span></span><i>›</i></a><div class="vd"></div></div>
         <div class="vtools">
           <span class="vc"></span>
           <button class="ib vshow" data-tip="Diashow (Leertaste)">${ICON.show}</button>
@@ -56,7 +73,7 @@ export class Viewer {
     document.addEventListener('visibilitychange', () => {
       if (this.playing && document.visibilityState === 'visible') this.lockScreen();
     });
-    root.querySelector('.vp').onclick = (e) => {
+    root.querySelector('.vn').onclick = (e) => {
       e.preventDefault();
       this.o.onFolder(this.cur());
     };
@@ -171,9 +188,11 @@ export class Viewer {
     return px > 2048 ? 2560 : px > 1600 ? 2048 : 1600;
   }
 
-  open(list, i) {
+  // mem: als Erinnerung („An diesem Tag“) geöffnet – Infos groß unten
+  open(list, i, mem = false) {
     this.list = list;
     this.i = i;
+    this.root.classList.toggle('mem', !!mem);
     this.root.hidden = false;
     document.body.classList.add('viewing');
     this.root.classList.remove('idle');
@@ -299,9 +318,10 @@ export class Viewer {
     this.hi.classList.remove('ok');
     this.hi.src = this.o.thumbUrl(it, this.bigSize());
     const q = (s) => this.root.querySelector(s);
-    q('.vn').textContent = it.n;
-    q('.vd').textContent = it.t ? fmt.format(new Date(it.t)) : '';
-    q('.vp').textContent = this.o.folderPath(it);
+    q('.vn span').textContent = this.o.title(it);
+    q('.vn').title = `${it.n}\n${this.o.folderPath(it)}`;
+    q('.vd').textContent = when(it.t);
+    q('.vo').textContent = it.t ? ago(it.t) : '';
     q('.vc').textContent = `${(this.i + 1).toLocaleString('de-DE')} / ${this.list.length.toLocaleString('de-DE')}`;
     q('.vext').href = `https://drive.google.com/file/d/${it.id}/view`;
     q('.vfav').classList.toggle('on', this.o.isFav(it.id));

@@ -241,9 +241,27 @@ body.scrub #scrubber { display: block; }
   background: linear-gradient(rgba(0,0,0,.7), transparent); transition: opacity .3s;
 }
 .vinfo { min-width: 0; flex: 1; }
-.vn { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vm { font-size: 12px; color: #a9abb1; display: flex; gap: 12px; white-space: nowrap; }
-.vp:hover { color: #fff; text-decoration: underline; }
+.vinfo { padding-top: 4px; }
+.vo { display: none; }
+.vn { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; color: #fff; font-weight: 600; font-size: 19px; letter-spacing: -.2px; }
+.vn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vn i { font-style: normal; font-weight: 400; opacity: .55; transition: transform .15s, opacity .15s; }
+.vn:hover i { opacity: .9; transform: translateX(2px); }
+.vd { font-size: 13.5px; color: #b4b5ba; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Als Erinnerung geöffnet: Knöpfe oben, Anlass groß unten */
+#viewer.mem .vbar { pointer-events: none; }
+#viewer.mem .vtools { flex: 1; pointer-events: auto; }
+#viewer.mem .vx { order: -1; margin-right: auto; }
+#viewer.mem .vinfo {
+  position: fixed; left: 0; right: 0; bottom: 0; padding: 90px 28px calc(34px + env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0,0,0,.55) 45%, rgba(0,0,0,.8)); pointer-events: none;
+}
+#viewer.mem .vinfo > * { pointer-events: auto; }
+#viewer.mem .vo { display: block; font-size: 13px; font-weight: 600; letter-spacing: 1.4px; text-transform: uppercase; color: #ffcf7a; }
+#viewer.mem .vo:empty { display: none; }
+#viewer.mem .vn { font-size: 34px; font-weight: 700; letter-spacing: -.6px; margin-top: 4px; gap: 10px; }
+#viewer.mem .vn i { font-weight: 300; font-size: 28px; }
+#viewer.mem .vd { font-size: 17px; color: #d0d1d5; margin-top: 4px; }
 .vtools { display: flex; align-items: center; gap: 2px; }
 .vc { font-size: 11.5px; color: #9a9ca2; margin-right: 10px; }
 .vtools .ib { color: #ddd; }
@@ -446,7 +464,15 @@ body.family #viewer .vext { display: none !important; }
   #viewer.vplaying .nav { display: flex; top: auto; bottom: 0; height: 64px; width: 64px; opacity: .9; }
   #viewer.vplaying .nav svg { width: 30px; height: 30px; }
   .vframe { inset: 60px 0 64px; }
-  .vm { flex-direction: column; gap: 0; }
+  .vbar { padding-left: 18px; }
+  .vn { font-size: 19px; }
+  .vd { font-size: 13px; }
+  #viewer:not(.mem) .vshow { display: none; }
+  #viewer.mem .vbar { padding-left: 4px; }
+  #viewer.mem .vinfo { padding: 80px 22px calc(30px + env(safe-area-inset-bottom)); }
+  #viewer.mem .vn { font-size: 29px; }
+  #viewer.mem .vn i { font-size: 25px; }
+  #viewer.mem .vd { font-size: 16px; }
 
   /* Suche ohne Unschärfe (zu teuer für alte Handys) */
   #search { backdrop-filter: none; background: var(--panel); }
