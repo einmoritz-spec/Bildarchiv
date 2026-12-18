@@ -30,6 +30,7 @@
     <button class="ib" id="bsearch" data-tip="Suche (F)"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg></button>
     <button class="ib" id="brefresh" data-tip="Neu einlesen"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></svg></button>
     <button class="ib" id="bfolder" data-tip="Ordner wechseln"><svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></button>
+    <button class="ib" id="bfamily" data-tip="Familie"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.4-3.2 2.6-5 5.5-5s5.1 1.8 5.5 5"/><circle cx="16.8" cy="9.6" r="2.5"/><path d="M15.6 14.3c2.6-.4 4.6 1.1 4.9 4.2"/></svg></button>
     <button class="ib" id="blogout" data-tip="Abmelden und Daten löschen"><svg viewBox="0 0 24 24"><path d="M14 17l5-5-5-5M19 12H8M10 20H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg></button>
     <button class="ib" id="bmenu" aria-label="Menü"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
@@ -37,6 +38,7 @@
     <button data-act="show"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M10.5 9.3v5.4l4.5-2.7z"/></svg>Diashow</button>
     <button data-act="refresh"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></svg>Neu einlesen</button>
     <button data-act="folder"><svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>Ordner wechseln</button>
+    <button data-act="family"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.4-3.2 2.6-5 5.5-5s5.1 1.8 5.5 5"/><circle cx="16.8" cy="9.6" r="2.5"/><path d="M15.6 14.3c2.6-.4 4.6 1.1 4.9 4.2"/></svg>Familie</button>
     <button data-act="logout"><svg viewBox="0 0 24 24"><path d="M14 17l5-5-5-5M19 12H8M10 20H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/></svg>Abmelden</button>
   </div>
   <div id="prog"></div>
@@ -87,9 +89,24 @@
   <div class="lbox">
     <img src="icon.svg" alt="" class="lg">
     <h1>Bildarchiv</h1>
-    <button id="loginbtn">Mit Google anmelden</button>
+    <div id="pair">
+      <div class="pl">Freischalt-Code</div>
+      <div id="paircode"></div>
+      <div class="ps">Moritz tippt diesen Code bei sich ein</div>
+    </div>
+    <div id="paired"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Freigeschaltet</div>
+    <div id="iosadd" hidden>Zuerst auf den Home-Bildschirm legen: <svg viewBox="0 0 24 24"><path d="M12 15V3.5m0 0L7.5 8M12 3.5 16.5 8M7 11H5.5A1.5 1.5 0 0 0 4 12.5v6A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5H17"/></svg> → „Zum Home-Bildschirm“</div>
     <div id="loginerr"></div>
+    <button id="loginbtn">Mit Google anmelden</button>
   </div>
+</div>
+
+<div id="family" hidden></div>
+
+<div id="install" hidden>
+  <img src="icon.svg" alt="" class="lg">
+  <button id="installgo">Auf den Startbildschirm legen</button>
+  <button class="ib" id="installno" aria-label="Nein danke"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
 </div>
 
 <div id="toast"></div>

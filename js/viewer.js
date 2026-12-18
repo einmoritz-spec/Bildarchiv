@@ -258,16 +258,25 @@ export class Viewer {
   playVideo() {
     const it = this.cur();
     if (!it?.v) return;
-    const url = this.o.videoUrl(it);
-    if (!url) return;
+    const v = this.o.videoUrl(it);
+    if (!v) return;
     this.stopShow();
     const f = this.root.querySelector('.vframe');
-    f.innerHTML = `<iframe src="${url}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    if (v.native) {
+      f.innerHTML = '<video controls autoplay playsinline preload="auto"></video>';
+      const el = f.firstChild;
+      el.src = v.src;
+      el.onerror = () => this.o.onVideoError?.(it);
+    } else {
+      f.innerHTML = `<iframe src="${v.src}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    }
     this.root.classList.add('vplaying');
   }
 
   stopVideo() {
     const f = this.root.querySelector('.vframe');
+    const v = f.querySelector('video');
+    if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     if (f.firstChild) f.innerHTML = '';
     this.root.classList.remove('vplaying');
   }

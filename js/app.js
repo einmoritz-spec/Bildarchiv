@@ -1,4 +1,4 @@
-import { DEMO, REINDEX_AFTER_H } from './config.js';
+import { DEMO, REINDEX_AFTER_H, WORKER } from './config.js';
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as drive from './drive.js';
@@ -7,6 +7,7 @@ import { Viewer } from './viewer.js';
 import { demoIndex, demoThumb } from './demo.js';
 import { parseDate } from './datesearch.js';
 import { folderDate, pickTime } from './dates.js';
+import * as family from './family.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -32,6 +33,7 @@ const S = {
   indexing: false,
   indexedAt: 0,
   scroll: {},
+  proxy: localStorage.getItem('ba_proxy') === '1',
 };
 
 const mq = matchMedia('(max-width: 760px)');
@@ -48,6 +50,8 @@ mq.addEventListener('change', () => {
 // ---------------------------------------------------------------- Vorschaubilder
 function thumbUrl(it, size) {
   if (DEMO) return demoThumb(it, size);
+  // ohne Google-Anmeldung im Browser laden manche Handys Googles Vorschaubilder nicht – dann über den Schlüssel-Dienst
+  if (S.proxy && auth.devInfo().media) return `${WORKER}/t/${auth.devInfo().media}/${it.id}/${size}`;
   if (!it.th) return '';
   return it.th.replace(/=s\d+(-[\w-]*)?$/, '') + '=s' + size;
 }
@@ -149,10 +153,23 @@ const viewer = new Viewer($('#viewer'), {
   download,
   share,
   videoUrl: (it) => {
-    if (DEMO) { toast('Im Testmodus nicht verfügbar'); return ''; }
-    return `https://drive.google.com/file/d/${it.id}/preview`;
+    if (DEMO) { toast('Im Testmodus nicht verfügbar'); return null; }
+    // freigeschaltete Geräte spielen Videos direkt ab (braucht kein Google-Konto im Browser)
+    const m = auth.devInfo().media;
+    if (auth.isDevice() && m) return { src: `${WORKER}/v/${m}/${it.id}`, native: true };
+    return { src: `https://drive.google.com/file/d/${it.id}/preview` };
   },
   onBigError: bigError,
+  onVideoError: () => toast('Video lässt sich nicht abspielen'),
+});
+
+// Anmeldung hat sich geändert (neuer Schlüssel, anderer Ordner, Gerät gesperrt)
+let wasDevice = auth.isDevice();
+auth.onChange(() => {
+  applyMode();
+  if (wasDevice && !auth.isDevice()) { wasDevice = false; showPair(); return; }
+  wasDevice = auth.isDevice();
+  if (started && auth.isDevice()) checkRoot();
 });
 
 // ---- Verlauf: Zurück-Geste/-Taste
@@ -633,7 +650,7 @@ function toggleFav(it) {
 
 async function pushFavs() {
   if (DEMO) return;
-  if (!auth.getToken()) { showLoginHint(); return; }
+  if (!auth.hasAuth()) { showLoginHint(); return; }
   try { await drive.saveFavs({ at: S.favAt, ids: [...S.favs] }); }
   catch (e) { console.warn(e); }
 }
@@ -660,7 +677,17 @@ const thumbFolders = new Map();
 let thumbActive = 0;
 function thumbError(it, retry) {
   if (DEMO) return;
-  if (it._retried && Date.now() - it._retried < 30 * 60_000) return;
+  if (it._retried && Date.now() - it._retried < 30 * 60_000) {
+    // frischer Link lädt trotzdem nicht: ab jetzt Vorschaubilder über den Schlüssel-Dienst
+    if (auth.isDevice() && !S.proxy && auth.devInfo().media) {
+      S.proxy = true;
+      localStorage.setItem('ba_proxy', '1');
+      retry();
+      grid.reload();
+      sgrid.reload();
+    }
+    return;
+  }
   it._retried = Date.now();
   let q = thumbFolders.get(it.p);
   if (!q) { q = []; thumbFolders.set(it.p, q); }
@@ -668,7 +695,7 @@ function thumbError(it, retry) {
   pumpThumbs();
 }
 function pumpThumbs() {
-  while (thumbActive < 3 && thumbFolders.size && auth.getToken()) {
+  while (thumbActive < 3 && thumbFolders.size && auth.hasAuth()) {
     const [pid, retries] = thumbFolders.entries().next().value;
     thumbFolders.delete(pid);
     thumbActive++;
@@ -686,7 +713,7 @@ function pumpThumbs() {
       .catch((e) => { if (e instanceof drive.AuthError) { thumbFolders.set(pid, retries); showLoginHint(); } })
       .finally(() => { thumbActive--; pumpThumbs(); });
   }
-  if (thumbFolders.size && !auth.getToken()) showLoginHint();
+  if (thumbFolders.size && !auth.hasAuth()) showLoginHint();
 }
 
 async function bigError(it, cb) {
@@ -711,7 +738,7 @@ async function bigError(it, cb) {
 async function share(it) {
   if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
   if (!navigator.share || !navigator.canShare) { download(it); return; }
-  if (!auth.getToken()) { showLoginHint(); toast('Bitte kurz neu anmelden'); return; }
+  if (!auth.hasAuth()) { showLoginHint(); toast('Bitte kurz neu anmelden'); return; }
   try {
     toast(it.v ? 'Video wird vorbereitet …' : 'Bild wird vorbereitet …');
     const b = await drive.download(it.id);
@@ -749,7 +776,7 @@ function slideshow() {
 
 async function download(it) {
   if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
-  if (!auth.getToken()) { showLoginHint(); return; }
+  if (!auth.hasAuth()) { showLoginHint(); return; }
   try {
     toast('Lade Original …');
     const b = await drive.download(it.id);
@@ -916,6 +943,7 @@ async function chooseFolder() {
     S.rootName = n;
     localStorage.setItem('ba_root', id);
     localStorage.setItem('ba_rootName', n);
+    if (auth.isAdmin()) auth.api('/config', { rootId: id, rootName: n }).catch((e) => toast('Familie: ' + e.message));
     await store.set('index', null);
     apply({ folders: [], files: [] });
     S.expanded.clear();
@@ -937,7 +965,43 @@ async function chooseFolder() {
 
 // ---------------------------------------------------------------- Anmeldung
 function showLoginHint() {
+  // freigeschaltete Geräte erneuern still im Hintergrund
+  if (auth.isDevice()) return;
+  if (!localStorage.getItem('ba_consented') && !auth.getToken()) { showPair(); return; }
   document.body.classList.add('needlogin');
+}
+
+// Neues Gerät: Freischalt-Code zeigen (Moritz kann sich dort auch direkt mit Google anmelden)
+function showPair() {
+  $('#login').hidden = false;
+  family.pairScreen(() => {
+    $('#login').hidden = true;
+    applyMode();
+    if (!started) startApp(); else onToken();
+  });
+}
+
+// Familiengeräte bekommen eine vereinfachte Oberfläche
+function applyMode() {
+  document.body.classList.toggle('family', auth.isFamily());
+  document.body.classList.toggle('owner', !auth.isFamily() && (auth.isAdmin() || !!localStorage.getItem('ba_consented')));
+}
+
+// Ordner kommt auf freigeschalteten Geräten vom Schlüssel-Dienst (Moritz kann ihn ändern)
+function checkRoot() {
+  const i = auth.devInfo();
+  if (!auth.isDevice() || !i.rootId || i.rootId === S.rootId) return false;
+  S.rootId = i.rootId;
+  S.rootName = i.rootName || 'Bilder';
+  localStorage.setItem('ba_root', S.rootId);
+  localStorage.setItem('ba_rootName', S.rootName);
+  store.set('index', null).catch(() => {});
+  apply({ folders: [], files: [] });
+  S.expanded.clear();
+  S.changeToken = '';
+  route();
+  reindex(false);
+  return true;
 }
 
 let loggingIn = false;
@@ -949,6 +1013,7 @@ async function doLogin() {
     $('#loginerr').textContent = '';
     document.body.classList.remove('needlogin');
     $('#login').hidden = true;
+    applyMode();
     if (!started) startApp(); else onToken();
   } catch (e) {
     $('#loginerr').textContent = e.message === 'access_denied' ? 'Zugriff nicht erlaubt' : e.message;
@@ -962,14 +1027,26 @@ let pendingSync = false;
 
 // Startet sofort aus dem Zwischenspeicher – auch ohne gültige Anmeldung
 async function startApp() {
+  if (auth.isDevice() && !auth.devInfo().rootId) {
+    // Ordner steht noch nicht fest: einmal beim Schlüssel-Dienst nachfragen
+    try { await auth.refresh(); } catch {}
+  }
+  if (auth.isDevice() && auth.devInfo().rootId && auth.devInfo().rootId !== S.rootId) {
+    S.rootId = auth.devInfo().rootId;
+    S.rootName = auth.devInfo().rootName || 'Bilder';
+    localStorage.setItem('ba_root', S.rootId);
+    localStorage.setItem('ba_rootName', S.rootName);
+    await store.set('index', null).catch(() => {});
+  }
   if (!S.rootId) {
-    if (auth.getToken()) { started = true; chooseFolder(); } else $('#login').hidden = false;
+    if (auth.isFamily()) { toast('Moritz hat noch keinen Ordner gewählt'); return; }
+    if (auth.hasAuth()) { started = true; chooseFolder(); } else showPair();
     return;
   }
   let cached = await store.get('index').catch(() => null);
   if (typeof cached === 'string') { try { cached = JSON.parse(cached); } catch { cached = null; } }
   const hasCache = cached && cached.rootId === S.rootId && cached.files?.length;
-  if (!hasCache && !auth.getToken()) { $('#login').hidden = false; return; }
+  if (!hasCache && !auth.hasAuth()) { showPair(); return; }
   started = true;
   if (hasCache) {
     S.indexedAt = cached.at || 0;
@@ -982,15 +1059,16 @@ async function startApp() {
     route();
     pendingSync = true;
   }
-  if (auth.getToken()) onToken();
+  if (auth.hasAuth()) onToken();
   // ohne gültige Anmeldung nur nachfragen, wenn der Stand schon etwas älter ist
   else if (!S.files.length || Date.now() - S.indexedAt > REINDEX_AFTER_H * 3600_000) showLoginHint();
 }
 
 // Wird nach jeder (auch stillen) Anmeldung aufgerufen
 function onToken() {
+  if (checkRoot()) return;
   pumpThumbs();
-  if (!localStorage.getItem('ba_email')) drive.whoami().then(auth.setHint).catch(() => {});
+  if (!auth.isDevice() && !localStorage.getItem('ba_email')) drive.whoami().then(auth.setHint).catch(() => {});
   if (pendingSync) {
     pendingSync = false;
     syncChanges();
@@ -1014,7 +1092,7 @@ function onResume() {
   checkDay();
   if (DEMO || !started || S.indexing) return;
   if (Date.now() - S.indexedAt < SYNC_AFTER_MIN * 60_000) return;
-  if (auth.getToken()) syncChanges(); else pendingSync = true;
+  if (auth.hasAuth()) syncChanges(); else pendingSync = true;
 }
 document.addEventListener('visibilitychange', onResume);
 window.addEventListener('pageshow', onResume);
@@ -1030,16 +1108,16 @@ window.addEventListener('focus', onResume);
 // es sich von selbst wieder.
 let lastSilent = 0;
 document.addEventListener('click', () => {
-  if (DEMO || !started || !document.body.classList.contains('needlogin')) return;
+  if (DEMO || !started || auth.isDevice() || !document.body.classList.contains('needlogin')) return;
   if (Date.now() - lastSilent < 20_000) return;
   lastSilent = Date.now();
   doLogin();
 }, true);
 
 async function logout() {
-  auth.signOut();
+  await auth.signOut();
   await store.clearAll();
-  ['ba_root', 'ba_rootName', 'ba_favs', 'ba_side', 'ba_sort'].forEach((k) => localStorage.removeItem(k));
+  ['ba_root', 'ba_rootName', 'ba_favs', 'ba_side', 'ba_sort', 'ba_proxy'].forEach((k) => localStorage.removeItem(k));
   location.hash = '';
   location.reload();
 }
@@ -1117,7 +1195,7 @@ document.querySelectorAll('#tabs a').forEach((a) => {
 $('#bsearch').onclick = openSearch;
 $('#bshow').onclick = slideshow;
 $('#brefresh').onclick = () => {
-  if (auth.getToken() || DEMO) reindex(S.files.length > 0);
+  if (auth.hasAuth() || DEMO) reindex(S.files.length > 0);
   else { pendingSync = true; showLoginHint(); }
 };
 $('#bfolder').onclick = () => (DEMO ? toast('Im Testmodus nicht verfügbar') : chooseFolder());
@@ -1137,7 +1215,13 @@ $('#menu').onclick = (e) => {
   if (a === 'refresh') $('#brefresh').click();
   if (a === 'folder') $('#bfolder').click();
   if (a === 'logout') $('#blogout').click();
+  if (a === 'family') openFamily();
 };
+$('#bfamily').onclick = () => openFamily();
+function openFamily() {
+  if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
+  family.panel({ rootId: S.rootId, rootName: S.rootName, onReady: () => { applyMode(); onToken(); } });
+}
 // Zwei Finger auseinander/zusammen im Raster: Bilder größer/kleiner
 {
   let d0 = 0, h0 = 0;
@@ -1183,6 +1267,8 @@ window.addEventListener('hashchange', () => {
 // ---------------------------------------------------------------- Start
 async function boot() {
   loadLocalFavs();
+  applyMode();
+  family.installOffer();
   if (DEMO) {
     const d = demoIndex();
     S.rootId = d.rootId;
@@ -1192,11 +1278,16 @@ async function boot() {
     route();
     return;
   }
-  try {
-    await auth.initAuth();
-  } catch (e) {
-    $('#loginerr').textContent = e.message;
+  // Familiengeräte brauchen die Google-Anmeldung nicht (spart auf alten Handys Ladezeit)
+  if (!auth.isFamily()) {
+    try {
+      await auth.initAuth();
+    } catch (e) {
+      $('#loginerr').textContent = e.message;
+    }
   }
+  // Ganz neues Gerät: gleich den Freischalt-Code zeigen
+  if (!auth.isDevice() && !auth.getToken() && !localStorage.getItem('ba_consented')) { showPair(); return; }
   startApp();
 }
 

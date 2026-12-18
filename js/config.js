@@ -9,4 +9,7 @@ export const SCOPES = [
 // (Google-Vorschaulinks laufen nach einigen Stunden ab).
 export const REINDEX_AFTER_H = 3;
 
+// Schlüssel-Dienst (Cloudflare Worker, Quelltext in worker/worker.js)
+export const WORKER = 'https://bildarchiv.einmoritz.workers.dev';
+
 export const DEMO = new URLSearchParams(location.search).has('demo');

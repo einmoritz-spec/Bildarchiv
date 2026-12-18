@@ -1,23 +1,28 @@
 // Zugriff auf die Google-Drive-API (nur lesen + versteckter App-Ordner für Favoriten).
-import { getToken, invalidate } from './auth.js';
+import { ensureToken, invalidate, isDevice, AuthError } from './auth.js';
+
+export { AuthError };
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder';
 
-export class AuthError extends Error {}
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function req(url, opts = {}, tries = 5) {
+  let renewed = false;
   for (let i = 0; ; i++) {
-    const t = getToken();
-    if (!t) throw new AuthError('Nicht angemeldet');
+    const t = await ensureToken();
     const r = await fetch(url, {
       ...opts,
       headers: { ...(opts.headers || {}), Authorization: `Bearer ${t}` },
     });
-    if (r.status === 401) { invalidate(); throw new AuthError('Anmeldung abgelaufen'); }
+    if (r.status === 401) {
+      invalidate();
+      // freigeschaltete Geräte holen sich einfach einen neuen Schlüssel
+      if (isDevice() && !renewed) { renewed = true; continue; }
+      throw new AuthError('Anmeldung abgelaufen');
+    }
     if ((r.status === 429 || r.status === 403 || r.status >= 500) && i < tries) {
       // 403 kann bei Drive "rate limit exceeded" bedeuten
       if (r.status === 403) {
