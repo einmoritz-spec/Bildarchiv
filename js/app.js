@@ -170,6 +170,8 @@ const grid = new Grid(scroller, {
   onError: thumbError,
   onArFix: () => markDirty(),
   onScroll: () => { updateSubActive(); updateScrubPos(); },
+  selectable: true,
+  onSelect: selChanged,
 });
 
 const viewer = new Viewer($('#viewer'), {
@@ -278,6 +280,7 @@ function render(keepScroll = false) {
   document.body.dataset.tab = S.tab;
   renderSub();
   renderSidebar();
+  if (!keepScroll) grid.clearSel();
   grid.setData(sections(), keepScroll);
   updateCount();
   renderScrubber();
@@ -804,6 +807,78 @@ async function bigError(it, cb) {
   }
 }
 
+// ---------------------------------------------------------------- Mehrfachauswahl
+function selChanged(n) {
+  const bar = $('#selbar');
+  const was = !bar.hidden;
+  bar.hidden = !n;
+  if (!n) { if (was && history.state?.sel) history.back(); return; }
+  $('#seln').textContent = `${n.toLocaleString('de-DE')} ausgewählt`;
+  $('#selfav').classList.toggle('on', grid.selItems().every((it) => S.favs.has(it.id)));
+  // Zurück-Taste beendet die Auswahl
+  if (!was && !history.state?.sel) history.pushState({ ...(history.state || {}), sel: 1 }, '', location.href);
+}
+$('#selx').onclick = () => grid.clearSel();
+$('#selfav').onclick = () => {
+  const list = grid.selItems();
+  const all = list.every((it) => S.favs.has(it.id));
+  for (const it of list) { if (all) S.favs.delete(it.id); else S.favs.add(it.id); }
+  S.favAt = Date.now();
+  saveLocalFavs();
+  grid.refreshFavs();
+  sgrid.refreshFavs();
+  clearTimeout(favT);
+  favT = setTimeout(pushFavs, 1500);
+  toast(all ? `${list.length} aus den Favoriten entfernt` : `${list.length} zu den Favoriten hinzugefügt`);
+  grid.clearSel();
+  if (S.tab === 'favoriten') render(true);
+};
+$('#seldl').onclick = async () => {
+  const list = grid.selItems();
+  grid.clearSel();
+  if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
+  if (!auth.hasAuth()) { showLoginHint(); return; }
+  let ok = 0;
+  for (const it of list) {
+    toast(`Lade ${ok + 1} von ${list.length} …`);
+    try {
+      const b = await drive.download(it.id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = it.n;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+      ok++;
+      await new Promise((r) => setTimeout(r, 350)); // Browser nicht mit Downloads überfahren
+    } catch {}
+  }
+  toast(ok === list.length ? `${ok} heruntergeladen` : `${ok} von ${list.length} heruntergeladen`);
+};
+const SHARE_MAX = 30;
+$('#selshare').onclick = async () => {
+  let list = grid.selItems();
+  if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
+  if (!navigator.share || !navigator.canShare) { $('#seldl').onclick(); return; }
+  if (!auth.hasAuth()) { showLoginHint(); return; }
+  if (list.length > SHARE_MAX) { toast(`Höchstens ${SHARE_MAX} Bilder auf einmal teilen`); return; }
+  grid.clearSel();
+  try {
+    const files = [];
+    for (const it of list) {
+      toast(`Bereite ${files.length + 1} von ${list.length} vor …`);
+      const b = await drive.download(it.id);
+      files.push(new File([b], it.n, { type: b.type || (it.v ? 'video/mp4' : 'image/jpeg') }));
+    }
+    if (!navigator.canShare({ files })) { toast('Diese Dateien lassen sich hier nicht teilen'); return; }
+    toast('');
+    try { await navigator.share({ files }); }
+    catch (e) { if (e.name === 'NotAllowedError') shareReady(files); }
+  } catch (e) {
+    if (e instanceof drive.AuthError) showLoginHint();
+    toast('Teilen fehlgeschlagen');
+  }
+};
+
 // Teilen über das normale Teilen-Menü des Handys (WhatsApp, Mail …)
 async function share(it) {
   if (DEMO) { toast('Im Testmodus nicht verfügbar'); return; }
@@ -832,7 +907,7 @@ function shareReady(file) {
   b.hidden = false;
   b.onclick = () => {
     b.hidden = true;
-    navigator.share({ files: [file] }).catch(() => {});
+    navigator.share({ files: Array.isArray(file) ? file : [file] }).catch(() => {});
   };
   setTimeout(() => { b.hidden = true; }, 15000);
 }
@@ -1366,6 +1441,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (e.key === 'Escape' && grid.sel?.size) { grid.clearSel(); return; }
   if (e.key === 'Escape') {
     if (S.tab === 'ordner') {
       folderUp();
@@ -1460,6 +1536,7 @@ window.addEventListener('popstate', () => {
   const st = history.state || {};
   if (viewer.isOpen && !st.v) closeViewerNow();
   if (!searchEl.hidden && !st.s) closeSearchNow();
+  if (!st.sel && grid.sel?.size) grid.clearSel();
 });
 
 window.addEventListener('hashchange', () => {

@@ -38,7 +38,10 @@ export class Grid {
       else this.render();
     }).observe(this.sc);
 
+    if (this.o.selectable) this.selection();
+
     this.el.addEventListener('click', (e) => {
+      if (this.noClick) { this.noClick = false; e.stopPropagation(); return; }
       const t = e.target.closest('[data-i]');
       const fo = e.target.closest('[data-f]');
       const sc = e.target.closest('[data-c]');
@@ -47,6 +50,8 @@ export class Grid {
         this.o.onStrip?.(this.strips[+st.dataset.si][+sc.dataset.c]);
         return;
       }
+      if (t && this.sel.size) { this.toggleSel(+t.dataset.i); return; }
+      if (this.sel.size) return;
       if (t) this.o.onOpen?.(this.items, +t.dataset.i);
       else if (fo) this.o.onFolder?.(this.folders[+fo.dataset.f]);
     });
@@ -54,6 +59,88 @@ export class Grid {
 
   rowH() {
     return this.o.rowH?.() || 230;
+  }
+
+  // ---- Mehrfachauswahl: lange drücken wählt aus, danach markiert jeder Tipp;
+  // nach dem langen Drücken weiterziehen wählt alle Bilder dazwischen mit aus (wie Google Fotos)
+  selection() {
+    this.sel = new Set();
+    let timer = 0, down = null, drag = null;
+    const tileAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('[data-i]');
+    const cancel = () => { clearTimeout(timer); timer = 0; down = null; };
+    this.el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-i]')) e.preventDefault(); });
+    this.el.addEventListener('pointerdown', (e) => {
+      const t = e.target.closest('[data-i]');
+      if (!t || e.button > 0) return;
+      down = { x: e.clientX, y: e.clientY, i: +t.dataset.i };
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = 0;
+        if (!down) return;
+        navigator.vibrate?.(15);
+        const i = down.i, it = this.items[i];
+        // Ziehen markiert oder entfernt – je nachdem, wie das erste Bild danach dasteht
+        const on = !this.sel.has(it.id);
+        drag = { from: i, last: i, on, base: new Set(this.sel) };
+        this.setRange(drag);
+        this.noClick = true;
+      }, 420);
+    });
+    this.el.addEventListener('pointermove', (e) => {
+      if (drag) {
+        const t = tileAt(e.clientX, e.clientY);
+        if (t && +t.dataset.i !== drag.last) { drag.last = +t.dataset.i; this.setRange(drag); }
+        // am Rand weiterscrollen
+        const r = this.sc.getBoundingClientRect();
+        this.edge = e.clientY < r.top + 60 ? -1 : e.clientY > r.bottom - 60 ? 1 : 0;
+        if (this.edge && !this.edgeRaf) this.edgeScroll(e.clientX, e.clientY, drag);
+        return;
+      }
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) cancel();
+    });
+    const up = () => { cancel(); drag = null; this.edge = 0; };
+    this.el.addEventListener('pointerup', up);
+    this.el.addEventListener('pointercancel', () => { if (!drag) up(); });
+    this.sc.addEventListener('scroll', () => { if (timer) cancel(); }, { passive: true });
+    // beim Ziehen-Auswählen darf die Seite nicht mitscrollen
+    this.el.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+    this.el.addEventListener('touchend', () => { if (drag) up(); });
+  }
+  edgeScroll(x, y, drag) {
+    const step = () => {
+      if (!this.edge) { this.edgeRaf = 0; return; }
+      this.sc.scrollTop += this.edge * 14;
+      const t = document.elementFromPoint(x, y)?.closest?.('[data-i]');
+      if (t && +t.dataset.i !== drag.last) { drag.last = +t.dataset.i; this.setRange(drag); }
+      this.edgeRaf = requestAnimationFrame(step);
+    };
+    this.edgeRaf = requestAnimationFrame(step);
+  }
+  setRange(d) {
+    const a = Math.min(d.from, d.last), b = Math.max(d.from, d.last);
+    this.sel = new Set(d.base);
+    for (let k = a; k <= b; k++) { const id = this.items[k]?.id; if (id) d.on ? this.sel.add(id) : this.sel.delete(id); }
+    this.selChanged();
+  }
+  toggleSel(i) {
+    const id = this.items[i]?.id;
+    if (!id) return;
+    if (this.sel.has(id)) this.sel.delete(id); else this.sel.add(id);
+    this.selChanged();
+  }
+  clearSel() {
+    if (!this.sel?.size) return;
+    this.sel.clear();
+    this.selChanged();
+  }
+  selItems() {
+    const by = new Map(this.items.map((it) => [it.id, it]));
+    return [...this.sel].map((id) => by.get(id)).filter(Boolean);
+  }
+  selChanged() {
+    this.el.classList.toggle('selecting', this.sel.size > 0);
+    for (const [key, n] of this.nodes) if (key[0] === 'i') n.classList.toggle('sel', this.sel.has(n.dataset.id));
+    this.o.onSelect?.(this.sel.size);
   }
 
   // sections: [{key, label, sub, folders:[], items:[]}]
@@ -234,9 +321,12 @@ export class Grid {
         const f = document.createElement('span');
         f.className = 'fav';
         f.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.3 4.6 13a4.7 4.7 0 0 1 6.7-6.7l.7.7.7-.7a4.7 4.7 0 0 1 6.7 6.7z"/></svg>';
+        const ck = document.createElement('span');
+        ck.className = 'ck';
+        ck.innerHTML = '<svg viewBox="0 0 24 24"><path d="M7 12.5l3.2 3.2L17 9"/></svg>';
         const vb = document.createElement('span');
         vb.className = 'vb';
-        n.append(img, f, vb);
+        n.append(img, f, ck, vb);
       } else if (kind === 's') {
         n.className = 'gs';
       } else if (kind === 'h') {
@@ -391,6 +481,7 @@ export class Grid {
               n.firstChild.removeAttribute('src');
             }
             n.classList.toggle('on', isFav(it.id));
+            n.classList.toggle('sel', !!this.sel?.has(it.id));
             n.classList.toggle('vid', !!it.v);
             if (it.v) n.lastChild.textContent = it.d ? `${Math.floor(it.d / 60)}:${String(it.d % 60).padStart(2, '0')}` : '';
           }

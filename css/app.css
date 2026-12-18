@@ -151,6 +151,24 @@ body.scrub #scroller::-webkit-scrollbar { display: none; }
 .t img { width: 100%; height: 100%; object-fit: cover; opacity: 0; display: block; }
 .t img.ok { opacity: 1; }
 
+/* Mehrfachauswahl */
+.ck { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; display: none; place-items: center;
+  border: 2px solid rgba(255,255,255,.9); background: rgba(0,0,0,.18); box-shadow: 0 0 3px rgba(0,0,0,.4); pointer-events: none; }
+.ck svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.selecting .t .ck { display: grid; }
+.t img { transition: transform .15s ease, border-radius .15s ease; }
+.t.sel { background: var(--acc-fill); }
+.t.sel img { transform: scale(.86); border-radius: 8px; }
+.t.sel .ck { background: var(--acc); border-color: var(--acc); }
+.t.sel .ck svg { opacity: 1; }
+#selbar { position: absolute; inset: 0; display: flex; align-items: center; gap: 4px; padding: env(safe-area-inset-top) 8px 0 8px; background: var(--bg); z-index: 2; }
+#selbar[hidden] { display: none; }
+#seln { flex: 1; font-weight: 600; font-size: 17px; margin-left: 6px; }
+#selbar .ib { width: 44px; height: 44px; color: var(--text); }
+#selbar .ib svg { width: 23px; height: 23px; }
+#selfav.on { color: var(--fav); }
+#selfav.on svg { fill: var(--fav); }
+
 .fav {
   position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; display: grid; place-items: center;
   opacity: 0; pointer-events: none;
