@@ -215,7 +215,8 @@ export class Viewer {
   open(list, i, mem = false) {
     this.list = list;
     this.i = i;
-    this.story = !!mem;
+    this.story = !!mem;        // true = Rückblick, 'show' = Diashow im selben Aussehen
+    this.memo = mem === true;
     this.paused = false;
     this.root.classList.toggle('story', this.story);
     this.root.classList.remove('spaused');
@@ -396,7 +397,7 @@ export class Viewer {
     all('.vn', (e) => { e.title = `${it.n}\n${this.o.folderPath(it)}`; });
     all('.vd', (e) => { e.textContent = when(it.t); });
     if (innerWidth < 761) this.root.querySelector('.sinfo .vd').textContent = when(it.t).replace(/ Uhr$/, '');
-    all('.vo', (e) => { e.textContent = it.t ? ago(it.t) : ''; });
+    all('.vo', (e) => { e.textContent = it.t && this.memo ? ago(it.t) : ''; });
     q('.vc').textContent = `${(this.i + 1).toLocaleString('de-DE')} / ${this.list.length.toLocaleString('de-DE')}`;
     q('.vext').href = `https://drive.google.com/file/d/${it.id}/view`;
     all('.vfav', (e) => e.classList.toggle('on', this.o.isFav(it.id)));

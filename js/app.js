@@ -827,10 +827,21 @@ function shareReady(file) {
 }
 
 // Diashow ab dem ersten sichtbaren Bild der aktuellen Ansicht
+// Diashow: läuft wie ein Rückblick (Striche oben, Tippen hält an).
+// Im Ordner alle Bilder samt Unterordnern, ältestes zuerst; sonst ab dem ersten sichtbaren Bild.
 function slideshow() {
-  if (!grid.items.length) return;
-  viewer.open(grid.items, Math.min(grid.items.length - 1, grid.firstVisible()));
-  viewer.startShow();
+  let list = grid.items.filter((f) => !f.v), start = 0;
+  if (S.tab === 'ordner' && S.folderId) {
+    const ids = new Set(), stack = [S.folders.get(S.folderId)];
+    while (stack.length) { const f = stack.pop(); if (!f) continue; ids.add(f.id); stack.push(...f.kids); }
+    list = S.files.filter((f) => !f.v && ids.has(f.p)).sort((a, b) => (a.t || 0) - (b.t || 0));
+    const first = grid.items[grid.firstVisible()];
+    if (first) start = Math.max(0, list.indexOf(first));
+  } else if (list.length) {
+    start = Math.max(0, list.indexOf(grid.items[grid.firstVisible()]));
+  }
+  if (!list.length) { toast('Hier gibt es keine Bilder für eine Diashow'); return; }
+  viewer.open(list, start, 'show');
 }
 
 async function download(it) {
