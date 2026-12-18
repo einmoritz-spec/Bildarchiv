@@ -39,18 +39,12 @@ export class Grid {
     }).observe(this.sc);
 
     this.el.addEventListener('click', (e) => {
-      const fav = e.target.closest('.fav');
       const t = e.target.closest('[data-i]');
       const fo = e.target.closest('[data-f]');
       const sc = e.target.closest('[data-c]');
       if (sc) {
         const st = sc.closest('[data-si]');
         this.o.onStrip?.(this.strips[+st.dataset.si][+sc.dataset.c]);
-        return;
-      }
-      if (fav && t) {
-        e.stopPropagation();
-        this.o.onFav?.(this.items[+t.dataset.i]);
         return;
       }
       if (t) this.o.onOpen?.(this.items, +t.dataset.i);
@@ -236,7 +230,8 @@ export class Grid {
         img.alt = '';
         img.onload = () => this.imgLoaded(n, img);
         img.onerror = () => this.imgError(n, img);
-        const f = document.createElement('button');
+        // Herz nur als Anzeige – Favorit setzen geht in der Großansicht (verklickt man sich sonst)
+        const f = document.createElement('span');
         f.className = 'fav';
         f.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.3 4.6 13a4.7 4.7 0 0 1 6.7-6.7l.7.7.7-.7a4.7 4.7 0 0 1 6.7 6.7z"/></svg>';
         const vb = document.createElement('span');

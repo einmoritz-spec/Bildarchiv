@@ -12,6 +12,7 @@ const ICON = {
   play: '<svg viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5z"/></svg>',
 };
 const SHOW_MS = 5000;
+const GAP = 24;           // Abstand zwischen den Bildern beim Wischen
 const STORY_MS = 6500;   // Rückblick: so lange bleibt ein Bild stehen
 const STORY_BARS = 10;   // mehr Striche zeigt die Leiste oben nie
 const dur = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -43,7 +44,7 @@ export class Viewer {
     this.i = 0;
     root.innerHTML = `
       <img class="sbg" alt="" referrerpolicy="no-referrer">
-      <div class="stage"><img class="lo" alt="" referrerpolicy="no-referrer"><img class="hi" alt="" referrerpolicy="no-referrer"></div>
+      <div class="track">${'<div class="pane"><img class="lo" alt="" referrerpolicy="no-referrer"><img class="hi" alt="" referrerpolicy="no-referrer"></div>'.repeat(3)}</div>
       <button class="vplay" aria-label="Video abspielen">${ICON.play}<span></span></button>
       <div class="vframe"></div>
       <button class="nav p" data-tip="Zurück">${ICON.prev}</button>
@@ -70,11 +71,18 @@ export class Viewer {
           <button class="sb vfav" aria-label="Favorit">${ICON.fav}</button>
         </div>
       </div>`;
-    this.stage = root.querySelector('.stage');
-    this.lo = root.querySelector('.lo');
-    this.hi = root.querySelector('.hi');
-    this.hi.onload = () => this.hi.classList.add('ok');
-    this.hi.onerror = () => this.bigError();
+    // Karussell wie bei Google Fotos: vorheriges, aktuelles und nächstes Bild liegen bereit
+    this.track = root.querySelector('.track');
+    this.panes = [...root.querySelectorAll('.pane')]; // [vorher, aktuell, nachher]
+    this.layout();
+    for (const p of this.panes) {
+      const hi = p.querySelector('.hi');
+      hi.onload = () => {
+        hi.classList.add('ok');
+        if (p === this.stage && hi.src === this.want) this.storyGo();
+      };
+      hi.onerror = () => { if (p === this.stage) this.bigError(); };
+    }
     root.querySelector('.p').onclick = () => this.go(-1);
     root.querySelector('.n').onclick = () => this.go(1);
     root.querySelector('.vx').onclick = () => this.close();
@@ -85,7 +93,6 @@ export class Viewer {
     this.sbg = root.querySelector('.sbg');
     this.bars = root.querySelector('.sbars');
     this.bars.addEventListener('animationend', () => { if (this.story && !this.paused) this.storyNext(); });
-    this.hi.addEventListener('load', () => { if (this.hi.src === this.want) this.storyGo(); });
     root.querySelector('.vdl').onclick = () => this.o.download(this.cur());
     root.querySelector('.vshare').onclick = () => this.o.share(this.cur());
     root.querySelector('.vshow').onclick = () => (this.playing ? this.stopShow() : this.startShow());
@@ -104,6 +111,68 @@ export class Viewer {
 
     // Leiste blendet sich nach kurzer Zeit ohne Mausbewegung aus
     root.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this.wake(); });
+  }
+
+  get stage() { return this.panes[1]; }
+  get lo() { return this.panes[1].querySelector('.lo'); }
+  get hi() { return this.panes[1].querySelector('.hi'); }
+
+  // Rollen der drei Flächen verteilen (aktuelle in der Mitte, Nachbarn links/rechts daneben)
+  layout() {
+    this.panes.forEach((p, k) => {
+      p.className = 'pane' + (k === 1 ? ' stage' : k === 0 ? ' prev' : ' next');
+      p.style.transform = '';
+      p.style.transition = '';
+    });
+  }
+
+  // Eine Fläche mit einem Bild füllen – schon gefüllt: nichts tun (sonst flackert es)
+  fill(p, it) {
+    const lo = p.querySelector('.lo'), hi = p.querySelector('.hi');
+    if (!it) { p.dataset.id = ''; lo.removeAttribute('src'); hi.removeAttribute('src'); hi.classList.remove('ok'); return; }
+    if (p.dataset.id === it.id) return;
+    p.dataset.id = it.id;
+    lo.src = this.o.thumbUrl(it, 400);
+    hi.classList.remove('ok');
+    hi.src = this.o.thumbUrl(it, this.bigSize());
+    if (hi.complete && hi.naturalWidth) hi.classList.add('ok');
+  }
+
+  // Streifen mitziehen; am Anfang/Ende gibt er nur gebremst nach
+  drag(dx) {
+    if ((dx > 0 && this.i === 0) || (dx < 0 && this.i === this.list.length - 1)) dx /= 3;
+    this.track.style.transition = 'none';
+    this.track.style.transform = `translate3d(${dx}px,0,0)`;
+  }
+
+  // Zum Nachbarbild gleiten (d = ±1) oder zurückfedern (d = 0)
+  slide(d, ms = 280) {
+    if (this.sliding) this.finishSlide();
+    const j = this.i + d;
+    if (d && (j < 0 || j >= this.list.length)) d = 0;
+    const W = this.root.clientWidth + GAP;
+    this.track.style.transition = `transform ${ms}ms cubic-bezier(.22,.8,.3,1)`;
+    this.track.style.transform = d ? `translate3d(${-d * W}px,0,0)` : 'translate3d(0,0,0)';
+    if (!d) return;
+    this.sliding = d;
+    const done = () => { if (this.sliding === d) this.finishSlide(); };
+    this.track.addEventListener('transitionend', done, { once: true });
+    this.slideT = setTimeout(done, ms + 80);
+  }
+  finishSlide() {
+    const d = this.sliding;
+    this.sliding = 0;
+    clearTimeout(this.slideT);
+    if (!d) return;
+    // Flächen weiterreichen statt Bilder neu zu laden: das sichtbare Bild bleibt einfach stehen
+    this.resetZoom();
+    if (d > 0) this.panes.push(this.panes.shift()); else this.panes.unshift(this.panes.pop());
+    this.layout();
+    this.track.style.transition = 'none';
+    this.track.style.transform = '';
+    this.i += d;
+    this.show();
+    if (this.playing) this.tick();
   }
 
   // Wischen zum Blättern, zwei Finger oder Doppeltipp zum Zoomen, Ziehen im Zoom
@@ -157,7 +226,10 @@ export class Viewer {
         const dx = e.clientX - start.x, dy = e.clientY - start.y;
         if (Math.abs(dx) + Math.abs(dy) > 8) moved = true;
         if (z.s > 1) { z.x = start.zx + dx; z.y = start.zy + dy; clamp(); apply(false); }
-        else if (moved && Math.abs(dx) > Math.abs(dy)) this.stage.style.transform = `translateX(${dx}px)`, this.stage.style.transition = 'none';
+        else if (moved && Math.abs(dx) > Math.abs(dy)) {
+          if (this.story) this.stage.style.transform = `translateX(${dx}px)`, this.stage.style.transition = 'none';
+          else this.drag(dx);
+        }
       }
     });
     const up = (e) => {
@@ -169,9 +241,17 @@ export class Viewer {
       if (!start) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y;
       if (z.s === 1) {
-        if (moved && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { this.stage.style.transform = ''; this.go(dx < 0 ? 1 : -1); }
-        else if (moved && dy > 90 && Math.abs(dy) > Math.abs(dx)) this.close();
-        else this.stage.style.transform = '';
+        const v = dx / Math.max(1, Date.now() - start.t); // Wischtempo (px/ms)
+        const flick = Math.abs(dx) > this.root.clientWidth * 0.22 || (Math.abs(v) > 0.35 && Math.abs(dx) > 24);
+        if (this.story) {
+          if (moved && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { this.stage.style.transform = ''; this.go(dx < 0 ? 1 : -1); }
+          else if (moved && dy > 90 && Math.abs(dy) > Math.abs(dx)) this.close();
+          else this.stage.style.transform = '';
+        } else if (moved && Math.abs(dx) > Math.abs(dy)) {
+          // Restweg je nach Tempo: schnelles Wischen gleitet kürzer
+          this.slide(flick ? (dx < 0 ? 1 : -1) : 0, flick ? Math.max(160, Math.min(320, (this.root.clientWidth - Math.abs(dx)) / Math.max(1.2, Math.abs(v)))) : 220);
+        } else if (moved && dy > 90 && Math.abs(dy) > Math.abs(dx)) this.close();
+        else this.slide(0, 200);
       }
       if (!moved) {
         const now = Date.now();
@@ -220,7 +300,10 @@ export class Viewer {
     this.paused = false;
     this.root.classList.toggle('story', this.story);
     this.root.classList.remove('spaused');
-    if (this.story) { this.lockScreen(); this.lo.removeAttribute('src'); this.hi.removeAttribute('src'); }
+    this.sliding = 0;
+    this.track.style.transition = 'none';
+    this.track.style.transform = '';
+    if (this.story) { this.lockScreen(); for (const p of this.panes) this.fill(p, null); }
     this.root.hidden = false;
     document.body.classList.add('viewing');
     this.root.classList.remove('idle');
@@ -236,8 +319,7 @@ export class Viewer {
     this.stopVideo();
     this.root.hidden = true;
     document.body.classList.remove('viewing');
-    this.hi.removeAttribute('src');
-    this.lo.removeAttribute('src');
+    for (const p of this.panes) this.fill(p, null);
     if (this.blobUrl) { URL.revokeObjectURL(this.blobUrl); this.blobUrl = null; }
     this.o.onClose?.(this.cur());
   }
@@ -245,6 +327,7 @@ export class Viewer {
   go(d) {
     const j = this.i + d;
     if (j < 0 || j >= this.list.length) return;
+    if (!this.story && !this.playing && !this.root.hidden) { this.slide(d); return; }
     this.i = j;
     this.show();
     if (this.playing) this.tick();
@@ -383,8 +466,15 @@ export class Viewer {
     if (this.blobUrl) { URL.revokeObjectURL(this.blobUrl); this.blobUrl = null; }
     const loUrl = this.o.thumbUrl(it, 400), hiUrl = this.o.thumbUrl(it, this.bigSize());
     this.want = hiUrl;
+    if (!this.story) {
+      this.swapped = it;
+      this.fill(this.stage, it);
+      this.fill(this.panes[0], this.list[this.i - 1]);
+      this.fill(this.panes[2], this.list[this.i + 1]);
+    }
     const swap = () => {
-      if (this.cur() !== it || this.swapped === it) return;
+      if (!this.story || this.cur() !== it || this.swapped === it) return;
+      this.stage.dataset.id = it.id;
       this.swapped = it;
       this.lo.src = loUrl;
       if (this.story) {
@@ -418,9 +508,9 @@ export class Viewer {
     all('.vfav', (e) => e.classList.toggle('on', this.o.isFav(it.id)));
     q('.p').style.visibility = this.i > 0 ? '' : 'hidden';
     q('.n').style.visibility = this.i < this.list.length - 1 ? '' : 'hidden';
-    // Nachbarn vorladen
+    // Nachbarn vorladen (die direkten liegen in der normalen Ansicht schon bereit)
     if (this.story) this.storyBars();
-    for (const d of innerWidth < 760 ? [1, -1] : [1, -1, 2]) {
+    for (const d of this.story ? [1, -1] : [2, -2]) {
       const n = this.list[this.i + d];
       if (n) {
         for (const sz of [400, this.bigSize()]) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = this.o.thumbUrl(n, sz); }
