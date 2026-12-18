@@ -1279,15 +1279,10 @@ async function boot() {
     return;
   }
   // Familiengeräte brauchen die Google-Anmeldung nicht (spart auf alten Handys Ladezeit)
-  if (!auth.isFamily()) {
-    try {
-      await auth.initAuth();
-    } catch (e) {
-      $('#loginerr').textContent = e.message;
-    }
-  }
-  // Ganz neues Gerät: gleich den Freischalt-Code zeigen
+  const gis = auth.isFamily() ? Promise.resolve() : auth.initAuth().catch((e) => { $('#loginerr').textContent = e.message; });
+  // Ganz neues Gerät: sofort den Freischalt-Code zeigen
   if (!auth.isDevice() && !auth.getToken() && !localStorage.getItem('ba_consented')) { showPair(); return; }
+  await gis;
   startApp();
 }
 
