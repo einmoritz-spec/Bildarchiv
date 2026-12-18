@@ -85,7 +85,7 @@ export class Viewer {
     this.sbg = root.querySelector('.sbg');
     this.bars = root.querySelector('.sbars');
     this.bars.addEventListener('animationend', () => { if (this.story && !this.paused) this.storyNext(); });
-    this.hi.addEventListener('load', () => this.storyGo());
+    this.hi.addEventListener('load', () => { if (this.hi.src === this.want) this.storyGo(); });
     root.querySelector('.vdl').onclick = () => this.o.download(this.cur());
     root.querySelector('.vshare').onclick = () => this.o.share(this.cur());
     root.querySelector('.vshow').onclick = () => (this.playing ? this.stopShow() : this.startShow());
@@ -220,7 +220,7 @@ export class Viewer {
     this.paused = false;
     this.root.classList.toggle('story', this.story);
     this.root.classList.remove('spaused');
-    if (this.story) this.lockScreen();
+    if (this.story) { this.lockScreen(); this.lo.removeAttribute('src'); this.hi.removeAttribute('src'); }
     this.root.hidden = false;
     document.body.classList.add('viewing');
     this.root.classList.remove('idle');
@@ -266,9 +266,8 @@ export class Viewer {
     this.started = false;
     this.root.classList.remove('srun');
     clearTimeout(this.storyT);
-    // Bild ist schon da (Zwischenspeicher) oder lädt zu lange: trotzdem loslaufen
-    if (this.hi.complete && this.hi.naturalWidth) this.storyGo();
-    else this.storyT = setTimeout(() => this.storyGo(), 2500);
+    // lädt zu lange: trotzdem loslaufen (aber erst, wenn das neue Bild steht)
+    this.storyT = setTimeout(() => { if (this.swapped === this.cur()) this.storyGo(); else this.storyT = setTimeout(() => this.storyGo(), 1500); }, 2500);
   }
   // Zeit läuft erst, wenn das Bild zu sehen ist; Videos bleiben stehen
   storyGo() {
@@ -382,15 +381,31 @@ export class Viewer {
     }
     this.tried = false;
     if (this.blobUrl) { URL.revokeObjectURL(this.blobUrl); this.blobUrl = null; }
-    this.lo.src = this.o.thumbUrl(it, 400);
-    if (this.story) {
-      this.sbg.src = this.lo.src;
-      // Bild ähnlich geformt wie der Bildschirm: ganz ausfüllen (wenig abgeschnitten), sonst mit unscharfem Hintergrund
-      const ar = it.w && it.h ? it.w / it.h : 0, sr = innerWidth / innerHeight;
-      this.root.classList.toggle('sfill', !!ar && Math.max(ar, sr) / Math.min(ar, sr) < 1.3);
-    }
-    this.hi.classList.remove('ok');
-    this.hi.src = this.o.thumbUrl(it, this.bigSize());
+    const loUrl = this.o.thumbUrl(it, 400), hiUrl = this.o.thumbUrl(it, this.bigSize());
+    this.want = hiUrl;
+    const swap = () => {
+      if (this.cur() !== it || this.swapped === it) return;
+      this.swapped = it;
+      this.lo.src = loUrl;
+      if (this.story) {
+        this.sbg.src = loUrl;
+        // Bild ähnlich geformt wie der Bildschirm: ganz ausfüllen (wenig abgeschnitten), sonst mit unscharfem Hintergrund
+        const ar = it.w && it.h ? it.w / it.h : 0, sr = innerWidth / innerHeight;
+        this.root.classList.toggle('sfill', !!ar && Math.max(ar, sr) / Math.min(ar, sr) < 1.3);
+      }
+      this.hi.classList.remove('ok');
+      this.hi.src = hiUrl;
+      if (this.story && this.hi.complete && this.hi.naturalWidth) { this.hi.classList.add('ok'); this.storyGo(); }
+    };
+    this.swapped = null;
+    // Rückblick: altes Bild stehen lassen, bis das neue geladen ist – kein schwarzes Aufblitzen beim Wischen
+    if (this.story && this.lo.getAttribute('src')) {
+      const pre = new Image();
+      pre.referrerPolicy = 'no-referrer';
+      pre.src = loUrl;
+      if (pre.complete && pre.naturalWidth) swap();
+      else { pre.onload = pre.onerror = swap; setTimeout(swap, 1500); }
+    } else swap();
     const q = (s) => this.root.querySelector(s);
     const all = (s, f) => this.root.querySelectorAll(s).forEach(f);
     all('.vn span', (e) => { e.textContent = this.o.title(it); });
@@ -407,7 +422,9 @@ export class Viewer {
     if (this.story) this.storyBars();
     for (const d of innerWidth < 760 ? [1, -1] : [1, -1, 2]) {
       const n = this.list[this.i + d];
-      if (n) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = this.o.thumbUrl(n, this.bigSize()); }
+      if (n) {
+        for (const sz of [400, this.bigSize()]) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = this.o.thumbUrl(n, sz); }
+      }
     }
   }
 
