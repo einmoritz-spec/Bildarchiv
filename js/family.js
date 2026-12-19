@@ -269,7 +269,7 @@ async function adminView(opts) {
         </form>`;
       box.querySelectorAll('.fperson:not([disabled])').forEach((b) => {
         const p = arr[+b.dataset.i];
-        b.onclick = () => personView(opts, p, p.ids, () => adminView(opts));
+        b.onclick = () => personView(opts, p, p.ids, () => adminView(opts), arr);
       });
       const inp = $('#fnewname');
       inp.oninput = () => { $('#fnewok').disabled = !inp.value.trim(); };
@@ -278,13 +278,13 @@ async function adminView(opts) {
         const name = inp.value.trim();
         if (!name) return;
         const same = arr.find((p) => !p.me && key(p.name) === key(name));
-        if (same) { personView(opts, same, same.ids, () => adminView(opts)); return; }
+        if (same) { personView(opts, same, same.ids, () => adminView(opts), arr); return; }
         $('#fnewok').disabled = true;
         err.textContent = '';
         try {
           const pre = await api('/people/add', { name });
           const p = { name: pre.name || name, me: false, devs: [], pre: { id: pre.id || 'demo', name } };
-          personView(opts, p, [], () => adminView(opts));
+          personView(opts, p, [], () => adminView(opts), arr);
         } catch (e2) {
           err.textContent = e2.message;
           $('#fnewok').disabled = false;
@@ -304,15 +304,18 @@ async function adminView(opts) {
 const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>';
 const num = (n) => n.toLocaleString('de-DE');
 
-function personView(opts, person, startIds, back) {
+function personView(opts, person, startIds, back, everyone = []) {
   const { map, rootId } = opts.folders();
   const off = new Set(startIds.filter((id) => map.has(id)));
+  // andere Personen mit ausgeblendeten Ordnern: ihre Einstellung lässt sich übernehmen
+  const copyFrom = everyone.filter((p) => !p.me && p !== person && p.name.toLowerCase() !== person.name.toLowerCase() && p.ids.length);
   const open = new Set();
   const body = $('#family .fbody');
   $('#family .ftitle').innerHTML = `<button class="fback" aria-label="Zurück">‹</button>${esc(person.name)}`;
   $('#family .fback').onclick = back;
   body.innerHTML = `
-    <div class="fsearch"><input id="fq" type="search" placeholder="Ordner suchen" autocomplete="off" spellcheck="false"></div>
+    <div class="fsearch"><input id="fq" type="search" placeholder="Ordner suchen" autocomplete="off" spellcheck="false">${copyFrom.length ? `
+      <select id="fcopy" aria-label="Einstellung kopieren"><option value="">Kopieren von …</option>${copyFrom.map((p, i) => `<option value="${i}">${esc(p.name)} · ${p.ids.length} Ordner aus</option>`).join('')}</select>` : ''}</div>
     <div class="ftree" id="ftree"></div>
     <div class="ffoot">
       <span id="fsum"></span>
@@ -393,6 +396,19 @@ function personView(opts, person, startIds, back) {
     }
   };
   $('#fq').oninput = draw;
+  const cp = $('#fcopy');
+  if (cp) cp.onchange = () => {
+    const p = copyFrom[+cp.value];
+    if (!p) return;
+    off.clear();
+    for (const id of p.ids) if (map.has(id)) off.add(id);
+    // ausgeblendete Ordner sichtbar machen: ihre Elternordner aufklappen
+    for (const id of off) for (let q = map.get(map.get(id).p); q && q.id !== rootId; q = map.get(q.p)) open.add(q.id);
+    cp.value = '';
+    $('#fsave').disabled = same();
+    err.innerHTML = `<span class="fokmsg">Von ${esc(p.name)} übernommen – jetzt speichern</span>`;
+    draw();
+  };
   $('#fsave').onclick = async () => {
     const b = $('#fsave');
     b.disabled = true;

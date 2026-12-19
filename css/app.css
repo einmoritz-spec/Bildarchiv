@@ -460,7 +460,9 @@ body.family #loginbtn { display: none; }
 .ftitle { display: flex; align-items: center; gap: 2px; }
 .fback { width: 34px; height: 34px; margin-left: -8px; font-size: 26px; line-height: 1; color: var(--mute); border-radius: 8px; }
 .fback:hover { background: var(--hover); color: var(--text); }
-.fsearch input { width: 100%; }
+.fsearch { display: flex; gap: 8px; }
+.fsearch input { width: 100%; flex: 1; }
+#fcopy { flex: none; max-width: 46%; height: 44px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 0 10px; font: inherit; font-size: 15px; }
 .ftree { display: flex; flex-direction: column; margin: 0 -6px; }
 .fnode { display: flex; align-items: center; gap: 6px; min-height: 46px; padding: 0 6px 0 calc(6px + var(--d) * 22px); border-radius: 8px; cursor: pointer; }
 .fnode:hover { background: var(--hover); }
