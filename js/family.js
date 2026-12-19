@@ -232,30 +232,64 @@ async function adminView(opts) {
   async function list() {
     const box = $('#flist');
     try {
-      const [d, h] = await Promise.all([api('/devices', {}), api('/hides', {}).catch(() => ({ hides: [] }))]);
+      const [d, h, pp] = await Promise.all([
+        api('/devices', {}),
+        api('/hides', {}).catch(() => ({ hides: [] })),
+        api('/people', {}).catch(() => ({ people: [] })),
+      ]);
       const hid = new Map(h.hides.map((x) => [x.device, x.ids]));
-      // Geräte mit gleichem Namen = eine Person
+      // Geräte mit gleichem Namen = eine Person; vorab angelegte Personen gehören dazu
       const people = new Map();
+      const key = (n) => String(n).trim().toLowerCase();
       for (const x of d.devices) {
-        const k = x.id === d.me ? '\u0000me' : x.name;
-        if (!people.has(k)) people.set(k, { name: x.name, me: x.id === d.me, devs: [] });
+        const k = x.id === d.me ? '\u0000me' : key(x.name);
+        if (!people.has(k)) people.set(k, { name: x.name, me: x.id === d.me, devs: [], pre: null });
         people.get(k).devs.push(x);
       }
-      box.innerHTML = [...people.values()].map((p, i) => {
+      for (const x of pp.people) {
+        const k = key(x.name);
+        if (!people.has(k)) people.set(k, { name: x.name, me: false, devs: [], pre: null });
+        people.get(k).pre = x;
+      }
+      const arr = [...people.values()];
+      for (const p of arr) p.ids = p.me ? [] : hid.get(p.devs[0]?.id) || (p.pre && hid.get(p.pre.id)) || [];
+      $('#fnames').innerHTML = [...new Set(['Oma', 'Mama', 'Papa', ...arr.filter((p) => !p.me).map((p) => p.name)])]
+        .map((n) => `<option value="${esc(n)}">`).join('');
+      box.innerHTML = arr.map((p, i) => {
         const n = p.devs.length;
-        const seen = Math.max(...p.devs.map((x) => x.seen));
-        const ids = p.me ? [] : hid.get(p.devs[0].id) || [];
-        const what = p.me ? 'dieses Gerät' : `${n > 1 ? n + ' Geräte · ' : ''}${ago(seen)}`;
+        const what = p.me ? 'dieses Gerät' : n ? `${n > 1 ? n + ' Geräte · ' : ''}${ago(Math.max(...p.devs.map((x) => x.seen)))}` : 'noch kein Gerät';
+        const ids = p.ids;
         return `<button class="frow fperson" data-i="${i}" ${p.me ? 'disabled' : ''}>
           <div class="fn2"><b>${esc(p.name)}</b><span>${what}</span></div>
-          ${p.me ? '' : `<span class="fstate${ids.length ? ' some' : ''}">${ids.length ? `${ids.length} ${ids.length === 1 ? 'Ordner' : 'Ordner'} ausgeblendet` : 'Alles sichtbar'}</span><span class="fgo">›</span>`}
+          ${p.me ? '' : `<span class="fstate${ids.length ? ' some' : ''}">${ids.length ? `${ids.length} Ordner ausgeblendet` : 'Alles sichtbar'}</span><span class="fgo">›</span>`}
         </button>`;
-      }).join('');
-      const arr = [...people.values()];
+      }).join('') + `<form class="frow fnew" id="fnew" autocomplete="off">
+          <input id="fnewname" placeholder="Person anlegen" maxlength="40">
+          <button class="fbtn" id="fnewok" disabled>Anlegen</button>
+        </form>`;
       box.querySelectorAll('.fperson:not([disabled])').forEach((b) => {
         const p = arr[+b.dataset.i];
-        b.onclick = () => personView(opts, p, hid.get(p.devs[0].id) || [], () => adminView(opts));
+        b.onclick = () => personView(opts, p, p.ids, () => adminView(opts));
       });
+      const inp = $('#fnewname');
+      inp.oninput = () => { $('#fnewok').disabled = !inp.value.trim(); };
+      $('#fnew').onsubmit = async (e) => {
+        e.preventDefault();
+        const name = inp.value.trim();
+        if (!name) return;
+        const same = arr.find((p) => !p.me && key(p.name) === key(name));
+        if (same) { personView(opts, same, same.ids, () => adminView(opts)); return; }
+        $('#fnewok').disabled = true;
+        err.textContent = '';
+        try {
+          const pre = await api('/people/add', { name });
+          const p = { name: pre.name || name, me: false, devs: [], pre: { id: pre.id || 'demo', name } };
+          personView(opts, p, [], () => adminView(opts));
+        } catch (e2) {
+          err.textContent = e2.message;
+          $('#fnewok').disabled = false;
+        }
+      };
     } catch (e) {
       box.innerHTML = `<div class="chl">${esc(e.message)}</div>`;
     }
@@ -289,7 +323,11 @@ function personView(opts, person, startIds, back) {
       <div class="frow" data-id="${esc(x.id)}">
         <div class="fn2"><b>${esc(x.name)}s Gerät</b><span>${ago(x.seen)}</span></div>
         <button class="fdel">Entfernen</button>
-      </div>`).join('')}</div>`;
+      </div>`).join('')}${person.devs.length ? '' : `
+      <div class="frow fpre">
+        <div class="fn2"><b>Noch kein Gerät</b><span>Beim Freischalten den Namen „${esc(person.name)}“ eingeben</span></div>
+        <button class="fdel fpredel">Entfernen</button>
+      </div>`}</div>`;
   const tree = $('#ftree');
   const err = $('#ferr');
   // ausgeblendet durch einen Ordner weiter oben?
@@ -362,7 +400,7 @@ function personView(opts, person, startIds, back) {
     err.textContent = '';
     try {
       const ids = [...off].filter((id) => !offAbove(map.get(id)));
-      if (opts.demo) await sleep(600); else await opts.saveHide(person.devs.map((x) => x.id), ids);
+      if (opts.demo) await sleep(600); else await opts.saveHide([...person.devs.map((x) => x.id), ...(person.pre ? [person.pre.id] : [])], ids);
       startIds = ids;
       err.innerHTML = '<span class="fokmsg">Gespeichert</span>';
     } catch (e) {
@@ -372,7 +410,13 @@ function personView(opts, person, startIds, back) {
       b.textContent = 'Speichern';
     }
   };
-  body.querySelectorAll('.fdevs .fdel').forEach((b) => {
+  const pd = body.querySelector('.fpredel');
+  if (pd) pd.onclick = async () => {
+    if (!confirm(`${person.name} entfernen?`)) return;
+    try { await api('/people/remove', { id: person.pre.id }); back(); }
+    catch (e) { err.textContent = e.message; }
+  };
+  body.querySelectorAll('.fdevs .fdel:not(.fpredel)').forEach((b) => {
     b.onclick = async () => {
       if (!confirm(`${person.name}s Gerät entfernen? Es kann dann keine Bilder mehr sehen.`)) return;
       try { await api('/devices/remove', { id: b.closest('.frow').dataset.id }); back(); }
@@ -384,7 +428,7 @@ function personView(opts, person, startIds, back) {
 
 // Testmodus: erfundene Familie
 let api = auth.api;
-const demoApi = async (path) => {
+const demoApi = async function (path) {
   const t = Date.now();
   if (path === '/devices') return { me: 'm', devices: [
     { id: 'm', name: 'Moritz', seen: t, admin: 1 },
@@ -393,6 +437,8 @@ const demoApi = async (path) => {
     { id: 'p', name: 'Papa', seen: t - 86400_000 },
   ] };
   if (path === '/hides') return { hides: demoHides };
+  if (path === '/people') return { people: [{ id: 'pf', name: 'Felix', created: t }] };
+  if (path === '/people/add') return { id: 'pn', name: arguments[1]?.name };
   return { ok: true };
 };
 let demoHides = [];

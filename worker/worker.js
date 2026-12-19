@@ -226,7 +226,8 @@ async function pairApprove(req, env) {
   const nm = String(name || '').trim() || 'Familie';
   const dev = await newDevice(env, nm, false);
   // erst die Einstellung übernehmen, dann den Schlüssel herausgeben
-  await inheritHide(env, dev.id, nm);
+  try { await inheritHide(env, dev.id, nm); }
+  catch (e) { await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(dev.id).run(); throw e; }
   await env.DB.prepare('UPDATE pairs SET dkey = ?, name = ? WHERE id = ?').bind(dev.key, nm, p.id).run();
   return { ok: true };
 }
@@ -294,14 +295,57 @@ async function hiddenOf(env, dev) {
   });
 }
 // Neues Gerät einer Person, für die schon Ordner ausgeblendet sind: gleiche Einstellung.
+// Quelle ist ein anderes Gerät mit demselben Namen oder die vorab angelegte Person.
 // Das gekürzte Verzeichnis wird kopiert, damit das Gerät nie das ganze bekommt.
 async function inheritHide(env, devId, name) {
   await hideDb(env);
-  const o = await env.DB.prepare('SELECT h.ids, h.allids, h.device FROM hides h JOIN devices d ON d.id = h.device WHERE d.name = ? AND d.revoked = 0 AND h.device != ? AND h.ids != \'[]\' LIMIT 1').bind(name, devId).first();
+  await peopleDb(env);
+  const o = await env.DB.prepare('SELECT h.ids, h.allids, h.device FROM hides h JOIN devices d ON d.id = h.device WHERE lower(d.name) = lower(?) AND d.revoked = 0 AND h.device != ? AND h.ids != \'[]\' LIMIT 1').bind(name, devId).first()
+    || await env.DB.prepare('SELECT h.ids, h.allids, h.device FROM hides h JOIN people p ON p.id = h.device WHERE lower(p.name) = lower(?) AND h.ids != \'[]\' LIMIT 1').bind(name).first();
   if (!o) return;
   const idx = await env.IDX.get('index:' + o.device, 'arrayBuffer');
-  if (idx) await env.IDX.put('index:' + devId, idx);
+  if (!idx) throw fail(503, 'Verzeichnis für diese Person fehlt noch – bitte gleich nochmal');
+  await env.IDX.put('index:' + devId, idx);
   await env.DB.prepare('INSERT OR REPLACE INTO hides (device, ids, allids, at) VALUES (?, ?, ?, ?)').bind(devId, o.ids, o.allids, Date.now()).run();
+}
+
+// ---------------------------------------------------------------- Personen vorab anlegen
+// Moritz kann eine Person (z. B. „Oma“) schon vor ihrem ersten Gerät anlegen und Ordner ausblenden.
+// Ihre Einstellung liegt unter der Personen-ID in hides; ein Gerät mit diesem Namen übernimmt sie beim Freischalten.
+let peopleTable = false;
+async function peopleDb(env) {
+  if (peopleTable) return;
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, created INTEGER)').run();
+  peopleTable = true;
+}
+async function peopleList(req, env) {
+  await admin(req, env);
+  await peopleDb(env);
+  const r = await env.DB.prepare('SELECT id, name, created FROM people ORDER BY created').all();
+  return { people: r.results };
+}
+async function peopleAdd(req, env) {
+  await admin(req, env);
+  await peopleDb(env);
+  const name = String((await req.json()).name || '').trim().slice(0, 40);
+  if (!name) throw fail(400, 'Name fehlt');
+  const old = await env.DB.prepare('SELECT id, name FROM people WHERE lower(name) = lower(?)').bind(name).first();
+  if (old) return old;
+  const id = 'p' + rand(9).replace(/[^\w-]/g, '');
+  await env.DB.prepare('INSERT INTO people (id, name, created) VALUES (?, ?, ?)').bind(id, name, Date.now()).run();
+  return { id, name };
+}
+async function peopleRemove(req, env) {
+  await admin(req, env);
+  await peopleDb(env);
+  await hideDb(env);
+  const id = String((await req.json()).id || '');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM people WHERE id = ?').bind(id),
+    env.DB.prepare('DELETE FROM hides WHERE device = ?').bind(id),
+  ]);
+  await env.IDX.delete('index:' + id);
+  return { ok: true };
 }
 async function hideList(req, env) {
   await admin(req, env);
@@ -607,6 +651,9 @@ const ROUTES = {
   'POST /f/allfavs': allFavs,
   'POST /hides': hideList,
   'POST /hides/set': setHide,
+  'POST /people': peopleList,
+  'POST /people/add': peopleAdd,
+  'POST /people/remove': peopleRemove,
   'POST /config': setRoot,
   'POST /gift': gift,
   'GET /': async (req, env) => {
