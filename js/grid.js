@@ -38,6 +38,8 @@ export class Grid {
       else this.render();
     }).observe(this.sc);
 
+    // Auswahl gibt es immer (leer), auch in Rastern ohne Mehrfachauswahl wie der Suche
+    this.sel = new Set();
     if (this.o.selectable) this.selection();
 
     this.el.addEventListener('click', (e) => {
