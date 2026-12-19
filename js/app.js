@@ -12,6 +12,7 @@ import * as family from './family.js';
 const $ = (s, r = document) => r.querySelector(s);
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const num = (n) => n.toLocaleString('de-DE');
+const pics = (n) => (n === 1 ? '1 Bild' : `${num(n)} Bilder`);
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // ---------------------------------------------------------------- Zustand
@@ -116,7 +117,7 @@ function apply(data) {
     }
     cur.items.push(f);
   }
-  for (const m of S.months) m.sub = num(m.items.length);
+  for (const m of S.months) m.sub = pics(m.items.length);
   S.years = [...new Set(S.months.map((m) => m.y))];
 }
 
@@ -159,15 +160,16 @@ const grid = new Grid(scroller, {
   thumbUrl,
   tail: () => (welcomeOn ? 130 : 0), // Platz für den Knopf „Alle Bilder ansehen“
   rowH: () => S.rowH,
-  pad: () => (S.mobile ? 3 : 16),
-  gap: () => (S.mobile ? 2 : 4),
+  pad: () => (S.mobile ? 0 : 16),
+  gap: () => (S.mobile ? 3 : 4),
+  folderPad: () => (S.mobile ? 20 : 16),
   folderMin: () => (S.mobile ? 140 : 190),
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,
   onOpen: (list, i) => viewer.open(list, i),
   onFolder: (fo) => openFolder(fo.id),
   onStrip: (c) => viewer.open(c.items, 0, true),
-  stripH: () => (S.mobile ? 176 : 214),
+  stripH: () => (S.mobile ? 186 : 220),
   onError: thumbError,
   onArFix: () => markDirty(),
   onScroll: () => { updateSubActive(); updateScrubPos(); },
@@ -309,9 +311,21 @@ function route() {
   updateScrubPos();
 }
 
+// Große Überschrift oben (Handy): Name des Bereichs, in Unterordnern der Ordnername mit Zurück-Pfeil
+const TITLES = { zeit: 'Fotos', ordner: 'Ordner', favoriten: 'Favoriten' };
+function renderTitle() {
+  const cur = S.folders.get(S.folderId);
+  const deep = S.tab === 'ordner' && !!cur?.p && S.folders.has(cur.p);
+  const t = $('#title');
+  t.classList.toggle('back', deep);
+  t.querySelector('span').textContent = deep ? cur.n : TITLES[S.tab];
+}
+$('#title').onclick = () => { if ($('#title').classList.contains('back')) folderUp(); };
+
 function render(keepScroll = false) {
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === S.tab));
   document.body.dataset.tab = S.tab;
+  renderTitle();
   renderSub();
   renderSidebar();
   if (!keepScroll) grid.clearSel();
@@ -417,7 +431,7 @@ function sections() {
     return S.months
       .map((m) => ({ ...m, items: m.items.filter((f) => set.has(f.id)) }))
       .filter((m) => m.items.length)
-      .map((m) => ({ ...m, sub: num(m.items.length) }));
+      .map((m) => ({ ...m, sub: pics(m.items.length) }));
   }
   const f = S.folders.get(S.folderId);
   if (!f) return [];
@@ -665,8 +679,9 @@ const searchInput = $('#q');
 const sgrid = new Grid($('#sres'), {
   thumbUrl,
   rowH: () => (S.mobile ? 100 : 170),
-  pad: () => (S.mobile ? 3 : 16),
-  gap: () => (S.mobile ? 2 : 4),
+  pad: () => (S.mobile ? 0 : 16),
+  gap: () => (S.mobile ? 3 : 4),
+  folderPad: () => (S.mobile ? 20 : 16),
   folderMin: () => (S.mobile ? 120 : 135),
   isFav: (id) => S.favs.has(id),
   onFav: toggleFav,

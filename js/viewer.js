@@ -50,6 +50,7 @@ export class Viewer {
       <button class="nav p" data-tip="Zurück">${ICON.prev}</button>
       <button class="nav n" data-tip="Weiter">${ICON.next}</button>
       <div class="vbar">
+        <button class="ib vback" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
         <div class="vinfo"><div class="vo"></div><a class="vn" href="#"><span></span><i>›</i></a><div class="vd"></div></div>
         <div class="vtools">
           <span class="vc"></span>
@@ -60,6 +61,11 @@ export class Viewer {
           <a class="ib vext" target="_blank" rel="noopener" data-tip="In Drive öffnen">${ICON.ext}</a>
           <button class="ib vx" data-tip="Schließen (Esc)">${ICON.close}</button>
         </div>
+      </div>
+      <div class="vact">
+        <button class="vshare2">${ICON.share}<span>Teilen</span></button>
+        <button class="vsave">${ICON.down}<span>Speichern</span></button>
+        <button class="vfav">${ICON.fav}<span>Favorit</span></button>
       </div>
       <div class="sbars"></div>
       <div class="spop"></div>
@@ -87,6 +93,9 @@ export class Viewer {
     root.querySelector('.p').onclick = () => this.go(-1);
     root.querySelector('.n').onclick = () => this.go(1);
     root.querySelector('.vx').onclick = () => this.close();
+    root.querySelector('.vback').onclick = () => this.close();
+    root.querySelector('.vshare2').onclick = () => this.o.share(this.cur());
+    root.querySelector('.vsave').onclick = () => this.o.download(this.cur());
     root.querySelectorAll('.vfav').forEach((b) => { b.onclick = () => this.toggleFav(); });
     root.querySelector('.sx').onclick = () => this.close();
     root.querySelector('.sshare').onclick = () => { this.pause(true); this.o.share(this.cur()); };
@@ -204,7 +213,7 @@ export class Viewer {
     };
     const r = this.root;
     r.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.vbar,.nav,.vplay,.sbot,.sx')) return;
+      if (e.target.closest('.vbar,.vact,.nav,.vplay,.sbot,.sx')) return;
       if (this.playing) { this.stopShow(); return; }
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (P.size === 1) {

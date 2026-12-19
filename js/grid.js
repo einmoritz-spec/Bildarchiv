@@ -199,16 +199,18 @@ export class Grid {
       }
       if (sec.folders?.length) {
         const fm = this.o.folderMin;
-        const minW = (typeof fm === 'function' ? fm() : fm) || 190, g = this.G > 3 ? 14 : 8;
-        const per = Math.max(1, Math.floor((W + g) / (minW + g)));
-        const cw = (W - (per - 1) * g) / per;
-        const ch = cw * 0.72 + (this.G > 3 ? 46 : 40);
+        const minW = (typeof fm === 'function' ? fm() : fm) || 190, g = 14;
+        // Ordnerkarten haben einen eigenen Seitenrand (das Bildraster darf bis an den Rand gehen)
+        const fp = this.o.folderPad?.() ?? this.P, FW = Math.max(200, this.sc.clientWidth - fp * 2);
+        const per = Math.max(1, Math.floor((FW + g) / (minW + g)));
+        const cw = (FW - (per - 1) * g) / per;
+        const ch = cw * 0.8 + 52;
         if (sec.folderLabel) {
           rows.push({ k: 'h', y, h: HEAD_H, label: sec.folderLabel, sub: '', key: sec.key + ':f' });
           y += HEAD_H;
         }
         for (let i = 0; i < sec.folders.length; i += per) {
-          rows.push({ k: 'f', y, h: ch, s: sec._f + i, e: sec._f + Math.min(i + per, sec.folders.length), cw, g });
+          rows.push({ k: 'f', y, h: ch, s: sec._f + i, e: sec._f + Math.min(i + per, sec.folders.length), cw, g, x: fp });
           y += ch + g;
         }
         y += SEC_GAP;
@@ -405,7 +407,10 @@ export class Grid {
         n._k = key; n._v = ver;
         n.style.transform = `translate(${this.P}px,${r.y}px)`;
         n.style.width = W + 'px';
-        n.children[0].textContent = r.label;
+        // „Dezember 2025“: die Jahreszahl steht leichter hinter dem Namen
+        const m = /^(.*\S)\s+((?:19|20)\d\d)$/.exec(r.label);
+        n.children[0].textContent = m ? m[1] + ' ' : r.label;
+        if (m) { const y = document.createElement('span'); y.textContent = m[2]; n.children[0].appendChild(y); }
         n.children[1].textContent = r.sub;
       } else if (r.k === 's') {
         const key = 's' + r.key;
@@ -414,9 +419,9 @@ export class Grid {
         if (n._k === key && n._v === ver) continue;
         n._k = key; n._v = ver;
         n.dataset.si = r.si;
-        n.style.cssText = `transform:translate(0px,${r.y}px);width:${this.width}px;height:${r.h}px;padding:0 ${this.P}px`;
-        const cw = Math.round((r.h - 40) * 0.8);
-        const ts = this.thumbSize(cw, r.h - 40);
+        n.style.cssText = `transform:translate(0px,${r.y}px);width:${this.width}px;height:${r.h}px;padding:0 ${this.o.folderPad?.() ?? this.P}px`;
+        const cw = Math.round(r.h * 0.8);
+        const ts = this.thumbSize(cw, r.h);
         n.innerHTML = this.strips[r.si].map((c, i) =>
           `<div class="sc" data-c="${i}" style="width:${cw}px"><div class="si"><img referrerpolicy="no-referrer" decoding="async" alt="" src="${this.o.thumbUrl(c.cover, ts)}"></div>` +
           `<div class="st"><b></b><span></span></div></div>`).join('');
@@ -430,7 +435,7 @@ export class Grid {
           el.querySelector('span').textContent = c.sub;
         });
       } else if (r.k === 'f') {
-        let x = this.P;
+        let x = r.x ?? this.P;
         for (let i = r.s; i < r.e; i++, x += r.cw + r.g) {
           const fo = this.folders[i];
           const key = 'f' + i;
@@ -441,7 +446,7 @@ export class Grid {
             n.dataset.f = i;
             n.style.cssText = `transform:translate(${x}px,${r.y}px);width:${r.cw}px;height:${r.h}px`;
             n.querySelector('.a').textContent = fo.n;
-            n.querySelector('.b').textContent = fo.sub ?? (fo.count != null ? fo.count.toLocaleString('de-DE') : '');
+            n.querySelector('.b').textContent = fo.sub ?? (fo.count != null ? (fo.count === 1 ? '1 Bild' : fo.count.toLocaleString('de-DE') + ' Bilder') : '');
             n.title = fo.n;
           }
           if (load && n._src === null) {
