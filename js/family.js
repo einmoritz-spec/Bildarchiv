@@ -56,9 +56,12 @@ export function pairScreen(onDone) {
 }
 
 // Zur Weihnachtszeit (Dezember bis 6. Januar) schneit es und das Geschenk wünscht frohe Weihnachten
-function festive(box) {
+export function isXmas() {
   const d = new Date();
-  const xmas = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+  return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+}
+function festive(box) {
+  const xmas = isXmas();
   box.classList.toggle('xmas', xmas);
   $('#paired').textContent = xmas ? 'Frohe Weihnachten' : 'Freigeschaltet';
   const snow = $('#snow');

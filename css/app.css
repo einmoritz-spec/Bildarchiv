@@ -703,3 +703,13 @@ body.family #viewer .vext { display: none !important; }
   .sinfo .vn i { font-size: 38px; }
   .sinfo .vd { font-size: 21px; margin-top: 4px; }
 }
+
+/* ---------- Begrüßung: Auswahl der Weihnachtsbilder, darunter der Knopf zu allen Bildern */
+#wgo { display: none; }
+body.welcome #top > :not(#selbar):not(#prog) { display: none !important; }
+body.welcome #top::before { content: attr(data-w); position: absolute; left: 0; right: 0; bottom: 0; height: var(--head); display: grid; place-items: center; font-size: 17px; font-weight: 650; pointer-events: none; }
+body.welcome #subbar, body.welcome #sidebar, body.welcome #sideopen, body.welcome #scrubber { display: none !important; }
+body.welcome #main { top: calc(var(--head) + env(safe-area-inset-top)); }
+body.welcome #scroller::after { content: ""; display: block; height: calc(96px + env(safe-area-inset-bottom)); }
+body.welcome #wgo { display: block; position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: calc(22px + env(safe-area-inset-bottom));
+  background: var(--acc); color: var(--on-acc); font-size: 17px; font-weight: 600; padding: 15px 30px; border-radius: 999px; white-space: nowrap; box-shadow: 0 6px 22px rgba(0, 0, 0, .28); }

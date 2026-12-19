@@ -360,7 +360,53 @@ function onThisDay() {
   return sec;
 }
 
+// ---- Begrüßung nach dem Auspacken: zuerst nur ein paar Weihnachtsbilder je Jahr,
+// der Knopf darunter führt zu allen Bildern (danach kommt die Begrüßung nie wieder)
+const WELCOME_YEARS = DEMO ? [2009, 2016] : [2001, 2008];
+const WELCOME_PER_YEAR = 6;
+let welcomeOn = DEMO ? new URLSearchParams(location.search).has('willkommen') : localStorage.getItem('ba_welcome') === '1';
+function setWelcome(on) {
+  welcomeOn = on;
+  if (!DEMO) { if (on) localStorage.setItem('ba_welcome', '1'); else localStorage.removeItem('ba_welcome'); }
+  document.body.classList.toggle('welcome', on);
+}
+function welcomeSections() {
+  if (S.welcomeFor === S.files) return S.welcomeSec;
+  const [from, to] = WELCOME_YEARS;
+  const by = new Map();
+  const add = (y, it) => { let a = by.get(y); if (!a) by.set(y, (a = [])); a.push(it); };
+  // Ordner, die „Weihnachten“ heißen (Jahr laut Ordnerpfad) …
+  for (const f of S.folders.values()) {
+    if (!/weihnacht/i.test(f.n) || !(f.fy >= from && f.fy <= to)) continue;
+    for (const it of f.own) if (!it.v) add(f.fy, it);
+  }
+  // … und für Jahre ohne so einen Ordner die Bilder vom 24.–26. Dezember
+  const named = new Set(by.keys());
+  for (const it of S.byDate) {
+    if (!it.v && it.M === 11 && it.D >= 24 && it.D <= 26 && it.Y >= from && it.Y <= to && !named.has(it.Y)) add(it.Y, it);
+  }
+  const sec = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([y, all]) => {
+    all.sort((a, b) => a.t - b.t);
+    // gleichmäßig über den Tag verteilt statt die ersten paar
+    const n = Math.min(WELCOME_PER_YEAR, all.length);
+    const items = Array.from({ length: n }, (_, i) => all[Math.floor((i + 0.5) * all.length / n)]);
+    return { key: 'w' + y, y, label: `Weihnachten ${y}`, sub: '', items };
+  });
+  S.welcomeFor = S.files;
+  S.welcomeSec = sec;
+  return sec;
+}
+
 function sections() {
+  if (welcomeOn) {
+    const w = welcomeSections();
+    if (w.length) {
+      $('#top').dataset.w = w.length > 1 ? `Weihnachten ${w[0].y}–${w[w.length - 1].y}` : w[0].label;
+      return w;
+    }
+    // Verzeichnis ist da, aber ohne passende Bilder: gleich zur normalen Ansicht
+    if (S.files.length) setWelcome(false);
+  }
   if (S.tab === 'zeit') {
     const otd = onThisDay();
     return otd ? [otd, ...S.months] : S.months;
@@ -1270,6 +1316,8 @@ function showPair() {
   family.pairScreen(() => {
     // der Freischalt-Bildschirm blendet sich nach dem Auspacken selbst aus
     applyMode();
+    // Familie sieht zur Weihnachtszeit zuerst die Auswahl der Weihnachtsbilder
+    if (auth.isFamily() && family.isXmas()) setWelcome(true);
     if (!started) startApp(); else onToken();
   });
 }
@@ -1582,6 +1630,15 @@ window.addEventListener('hashchange', () => {
 // ---------------------------------------------------------------- Start
 async function boot() {
   loadLocalFavs();
+  document.body.classList.toggle('welcome', welcomeOn);
+  $('#wgo').onclick = () => {
+    setWelcome(false);
+    S.scroll = {};
+    render();
+    scroller.scrollTop = 0;
+    grid.render();
+    updateScrubPos();
+  };
   applyMode();
   family.installOffer();
   if (DEMO) {
