@@ -240,7 +240,7 @@ export class Grid {
     }
     this.rows = rows;
     this.headers = headers;
-    this.total = y + 60;
+    this.total = y + 60 + (this.o.tail?.() || 0);
     this.el.style.height = this.total + 'px';
   }
 

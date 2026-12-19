@@ -157,6 +157,7 @@ function folderPath(id) {
 const scroller = $('#scroller');
 const grid = new Grid(scroller, {
   thumbUrl,
+  tail: () => (welcomeOn ? 130 : 0), // Platz für den Knopf „Alle Bilder ansehen“
   rowH: () => S.rowH,
   pad: () => (S.mobile ? 3 : 16),
   gap: () => (S.mobile ? 2 : 4),
