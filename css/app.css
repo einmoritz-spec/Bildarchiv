@@ -224,7 +224,7 @@ body.sidecol[data-tab="ordner"] #sideopen { display: block; }
 .tr:hover { background: var(--hover); color: var(--text); }
 .tr.on { color: var(--acc); font-weight: 600; background: var(--acc-soft); }
 .tr:first-child { padding-right: 34px; }
-.tg { width: 14px; flex: none; height: 30px; display: grid; place-items: center; color: var(--dim); }
+.tg { width: 26px; margin: 0 -6px; flex: none; height: 30px; cursor: pointer; display: grid; place-items: center; color: var(--dim); }
 .tg::before { content: "›"; font-size: 14px; transition: transform .15s; }
 .tg.open::before { transform: rotate(90deg); }
 .tg.no::before { content: ""; }

@@ -575,12 +575,17 @@ function updateSubActive() {
 }
 
 // ---- Seitenleiste (Ordnerbaum)
+let sideFor = null;
 function renderSidebar() {
   const sb = $('#sidebar');
   if (S.tab !== 'ordner') { sb.innerHTML = ''; return; }
-  // Pfad zum aktuellen Ordner aufklappen
-  let f = S.folders.get(S.folderId);
-  while (f) { S.expanded.add(f.id); f = f.p ? S.folders.get(f.p) : null; }
+  // Pfad zum aktuellen Ordner aufklappen – nur wenn ein anderer Ordner geöffnet wurde,
+  // damit man Zugeklapptes nicht beim nächsten Zeichnen wieder offen hat
+  if (S.folderId !== sideFor) {
+    sideFor = S.folderId;
+    let f = S.folders.get(S.folderId);
+    while (f) { S.expanded.add(f.id); f = f.p ? S.folders.get(f.p) : null; }
+  }
 
   const rows = [];
   const walk = (fo, depth) => {
@@ -617,7 +622,7 @@ function renderSidebar() {
       col.onclick = (e) => { e.stopPropagation(); setSide(false); };
       r.appendChild(col);
     }
-    r.onclick = () => openFolder(fo.id);
+    r.onclick = () => (fo.id === S.folderId && fo.kids.length ? tg.onclick(new Event('click')) : openFolder(fo.id));
     sb.appendChild(r);
   });
   sb.querySelector('.tr.on')?.scrollIntoView({ block: 'nearest' });
@@ -1362,7 +1367,7 @@ async function chooseFolder() {
     if (auth.isAdmin()) auth.api('/config', { rootId: id, rootName: n }).catch((e) => toast('Familie: ' + e.message));
     await store.set('index', null);
     apply({ folders: [], files: [] });
-    S.expanded.clear();
+    S.expanded.clear(); sideFor = null;
     go('#/zeit');
     reindex(false);
   };
@@ -1417,7 +1422,7 @@ function checkRoot() {
   localStorage.setItem('ba_rootName', S.rootName);
   store.set('index', null).catch(() => {});
   apply({ folders: [], files: [] });
-  S.expanded.clear();
+  S.expanded.clear(); sideFor = null;
   S.changeToken = '';
   route();
   reindex(false);
