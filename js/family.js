@@ -16,7 +16,8 @@ export function pairScreen(onDone) {
   const box = $('#login');
   const codeEl = $('#paircode');
   const err = $('#loginerr');
-  box.classList.remove('paired');
+  box.classList.remove('paired', 'leaving');
+  festive(box);
   $('#iosadd').hidden = !(ios() && !standalone());
   const show = (c) => { codeEl.innerHTML = [...c].map((d) => `<span>${d}</span>`).join(''); };
   show('······');
@@ -41,11 +42,7 @@ export function pairScreen(onDone) {
         try {
           if (await auth.pairPoll(p.id)) {
             err.textContent = '';
-            box.classList.add('paired');
-            navigator.vibrate?.(30);
-            await sleep(1400);
-            box.classList.remove('paired');
-            onDone();
+            await unwrap(box, onDone);
             return;
           }
           err.textContent = '';
@@ -56,6 +53,38 @@ export function pairScreen(onDone) {
       }
     }
   })();
+}
+
+// Zur Weihnachtszeit (Dezember bis 6. Januar) schneit es und das Geschenk wünscht frohe Weihnachten
+function festive(box) {
+  const d = new Date();
+  const xmas = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+  box.classList.toggle('xmas', xmas);
+  $('#paired').textContent = xmas ? 'Frohe Weihnachten' : 'Freigeschaltet';
+  const snow = $('#snow');
+  if (!xmas) { snow.innerHTML = ''; return; }
+  if (snow.firstChild) return;
+  let h = '';
+  for (let i = 0; i < 28; i++) {
+    const s = 3 + (i * 7) % 5, dur = 7 + (i * 13) % 8;
+    h += `<i style="left:${(i * 37 + 11) % 100}%;width:${s}px;height:${s}px;opacity:${0.35 + s / 12};--dx:${((i * 29) % 80) - 40}px;animation-duration:${dur}s;animation-delay:-${((i * 53) % (dur * 10)) / 10}s"></i>`;
+  }
+  snow.innerHTML = h;
+}
+
+// Geschenk geht auf: Deckel fliegt weg, Bilder kommen heraus; die App startet schon dahinter
+export async function unwrap(box, onDone) {
+  box.classList.add('paired');
+  navigator.vibrate?.(30);
+  await sleep(1150);
+  navigator.vibrate?.([20, 60, 40]);
+  await sleep(1700);
+  onDone();
+  await sleep(1900);
+  box.classList.add('leaving');
+  await sleep(520);
+  box.hidden = true;
+  box.classList.remove('paired', 'leaving');
 }
 
 // ---------------------------------------------------------------- Verwaltung (Moritz)

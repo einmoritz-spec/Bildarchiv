@@ -1268,7 +1268,7 @@ function showLoginHint() {
 function showPair() {
   $('#login').hidden = false;
   family.pairScreen(() => {
-    $('#login').hidden = true;
+    // der Freischalt-Bildschirm blendet sich nach dem Auspacken selbst aus
     applyMode();
     if (!started) startApp(); else onToken();
   });
