@@ -16,7 +16,7 @@ export function pairScreen(onDone) {
   const box = $('#login');
   const codeEl = $('#paircode');
   const err = $('#loginerr');
-  box.classList.remove('paired', 'leaving');
+  box.classList.remove('paired', 'open', 'leaving');
   festive(box);
   $('#iosadd').hidden = !(ios() && !standalone());
   const show = (c) => { codeEl.innerHTML = [...c].map((d) => `<span>${d}</span>`).join(''); };
@@ -65,26 +65,55 @@ function festive(box) {
   if (!xmas) { snow.innerHTML = ''; return; }
   if (snow.firstChild) return;
   let h = '';
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 20; i++) {
     const s = 3 + (i * 7) % 5, dur = 7 + (i * 13) % 8;
     h += `<i style="left:${(i * 37 + 11) % 100}%;width:${s}px;height:${s}px;opacity:${0.35 + s / 12};--dx:${((i * 29) % 80) - 40}px;animation-duration:${dur}s;animation-delay:-${((i * 53) % (dur * 10)) / 10}s"></i>`;
   }
   snow.innerHTML = h;
 }
 
-// Geschenk geht auf: Deckel fliegt weg, Bilder kommen heraus; die App startet schon dahinter
+// Weihnachtsbilder fürs Geschenk: fertig geladen und entpackt, damit beim Herausfliegen nichts ruckelt
+async function giftPhotos() {
+  const { ids = [] } = await auth.api('/gift');
+  const media = auth.devInfo().media;
+  if (!media) return [];
+  const imgs = await Promise.all(ids.map((id) => loadImg(`${WORKER}/t/${media}/${id}/320`)));
+  return imgs.filter(Boolean);
+}
+export function loadImg(src) {
+  return new Promise((res) => {
+    const im = new Image();
+    im.decoding = 'async';
+    im.alt = '';
+    im.onerror = () => res(null);
+    im.onload = () => (im.decode ? im.decode().then(() => res(im), () => res(im)) : res(im));
+    im.src = src;
+  });
+}
+export function fillPhotos(imgs) {
+  const slots = [...document.querySelectorAll('#gift .gph i')];
+  // das große Bild in der Mitte (letzter Platz) zuerst füllen
+  [slots.pop(), ...slots].forEach((el, i) => { el.textContent = ''; if (imgs[i]) el.appendChild(imgs[i]); });
+}
+
+// Geschenk geht auf: Es rüttelt, bis die Bilder da sind (höchstens 4 s), dann fliegt der Deckel weg
+// und die Bilder kommen heraus. Die App startet erst, wenn sich nichts mehr bewegt.
 export async function unwrap(box, onDone) {
   box.classList.add('paired');
   navigator.vibrate?.(30);
-  await sleep(1150);
+  const photos = giftPhotos().catch(() => []);
+  const [imgs] = await Promise.all([Promise.race([photos, sleep(4000).then(() => [])]), sleep(1100)]);
+  fillPhotos(imgs);
+  box.classList.add('open');
   navigator.vibrate?.([20, 60, 40]);
-  await sleep(1700);
+  await sleep(2100);
   onDone();
   await sleep(1900);
   box.classList.add('leaving');
   await sleep(520);
   box.hidden = true;
-  box.classList.remove('paired', 'leaving');
+  box.classList.remove('paired', 'open', 'leaving');
+  fillPhotos([]);
 }
 
 // ---------------------------------------------------------------- Verwaltung (Moritz)

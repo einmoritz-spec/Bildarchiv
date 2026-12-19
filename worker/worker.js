@@ -561,6 +561,35 @@ async function video(req, p, env) {
 }
 
 // ---------------------------------------------------------------- Verteiler
+// ---------------------------------------------------------------- Geschenk
+// Freischalt-Bildschirm: Beim Auspacken kommen zufällige Weihnachtsbilder aus diesen Ordnern heraus
+// (2000-Weihnachten, Fotos 2003/12Weihnachten, Fotos 2006/12-Weihnachten). Es gelten dieselben
+// Regeln wie überall: nur Ordner des Bildarchivs, nichts, was für das Gerät ausgeblendet ist.
+const GIFT_FOLDERS = ['1bwZrDs-2O0mmp_K5QMHW2NHVjpMBk2gg', '1t6CdvipRlzaRO5LiT2ayFtw87IeKBodC', '1XsDwERj0AAsfmtarAXiZsrFtsNvGMepf'];
+async function gift(req, env) {
+  const d = await device(req, env);
+  const c = await cfg(env);
+  const hidden = d.admin ? new Set() : (await hiddenOf(env, d.id)).set;
+  const ok = await inArchive(env, GIFT_FOLDERS);
+  const lists = [];
+  for (const f of GIFT_FOLDERS) {
+    if (!ok.has(f) || hidden.has(f)) continue;
+    const ids = await cached('gift:' + f, 3600_000, async () => {
+      const q = encodeURIComponent(`'${f}' in parents and mimeType contains 'image/' and trashed = false`);
+      const r = await gfetch(env, c, `${DRIVE}/files?q=${q}&fields=files(id)&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`);
+      if (!r.ok) throw fail(502, 'Drive');
+      return ((await r.json()).files || []).map((x) => x.id);
+    }).catch(() => []);
+    if (ids.length) lists.push([...ids]);
+  }
+  // reihum aus jedem Ordner ein zufälliges Bild, bis sieben zusammen sind
+  const out = [];
+  while (out.length < 7 && lists.some((l) => l.length)) {
+    for (const l of lists) if (out.length < 7 && l.length) out.push(l.splice(Math.floor(Math.random() * l.length), 1)[0]);
+  }
+  return { ids: out };
+}
+
 const ROUTES = {
   'POST /setup': setup,
   'POST /token': token,
@@ -579,6 +608,7 @@ const ROUTES = {
   'POST /hides': hideList,
   'POST /hides/set': setHide,
   'POST /config': setRoot,
+  'POST /gift': gift,
   'GET /': async (req, env) => {
     const c = await cfg(env);
     return { ok: true, ready: !!c.refresh && !c.broken, broken: !!c.broken };
