@@ -946,7 +946,7 @@ function shareReady(file) {
 }
 
 // Diashow ab dem ersten sichtbaren Bild der aktuellen Ansicht
-// Diashow: läuft wie ein Rückblick (Striche oben, Tippen hält an).
+// Diashow: läuft wie ein Rückblick (Striche oben, Tippen = weiter, Halten = Pause).
 // Im Ordner alle Bilder samt Unterordnern, ältestes zuerst; sonst ab dem ersten sichtbaren Bild.
 function slideshow() {
   let list = grid.items.filter((f) => !f.v), start = 0;

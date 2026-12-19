@@ -62,6 +62,7 @@ export class Viewer {
         </div>
       </div>
       <div class="sbars"></div>
+      <div class="spop"></div>
       <button class="sx" aria-label="Schließen">${ICON.close}</button>
       <div class="sbot">
         <div class="sinfo"><div class="vo"></div><a class="vn" href="#"><span></span><i>›</i></a><div class="vd"></div></div>
@@ -178,7 +179,7 @@ export class Viewer {
   // Wischen zum Blättern, zwei Finger oder Doppeltipp zum Zoomen, Ziehen im Zoom
   gestures() {
     const P = new Map();
-    let start = null, pinch = null, lastTap = 0, moved = false;
+    let start = null, pinch = null, lastTap = 0, moved = false, held = false, holdT = 0;
     const z = { s: 1, x: 0, y: 0 };
     this.z = z;
     const apply = (anim) => {
@@ -206,7 +207,13 @@ export class Viewer {
       if (e.target.closest('.vbar,.nav,.vplay,.sbot,.sx')) return;
       if (this.playing) { this.stopShow(); return; }
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (P.size === 1) { start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y, t: Date.now() }; moved = false; }
+      if (P.size === 1) {
+        start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y, t: Date.now() }; moved = false; held = false;
+        // Rückblick: gedrückt halten hält an
+        clearTimeout(holdT);
+        if (this.story) holdT = setTimeout(() => { if (!moved && P.size === 1) { held = true; if (!this.paused) this.pause(true, true); } }, 380);
+      }
+      else clearTimeout(holdT);
       if (P.size === 2) {
         const [a, b] = [...P.values()];
         pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, zx: z.x, zy: z.y };
@@ -224,12 +231,9 @@ export class Viewer {
         apply(false);
       } else if (P.size === 1 && start) {
         const dx = e.clientX - start.x, dy = e.clientY - start.y;
-        if (Math.abs(dx) + Math.abs(dy) > 8) moved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 8) { moved = true; if (!held) clearTimeout(holdT); }
         if (z.s > 1) { z.x = start.zx + dx; z.y = start.zy + dy; clamp(); apply(false); }
-        else if (moved && Math.abs(dx) > Math.abs(dy)) {
-          if (this.story) this.stage.style.transform = `translateX(${dx}px)`, this.stage.style.transition = 'none';
-          else this.drag(dx);
-        }
+        else if (moved && Math.abs(dx) > Math.abs(dy) && !this.story) this.drag(dx);
       }
     });
     const up = (e) => {
@@ -237,6 +241,7 @@ export class Viewer {
       P.delete(e.pointerId);
       if (P.size === 1) { const [a] = [...P.values()]; start = { x: a.x, y: a.y, zx: z.x, zy: z.y, t: Date.now() }; pinch = null; return; }
       if (P.size) return;
+      clearTimeout(holdT);
       pinch = null;
       if (!start) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y;
@@ -244,9 +249,11 @@ export class Viewer {
         const v = dx / Math.max(1, Date.now() - start.t); // Wischtempo (px/ms)
         const flick = Math.abs(dx) > this.root.clientWidth * 0.22 || (Math.abs(v) > 0.35 && Math.abs(dx) > 24);
         if (this.story) {
-          if (moved && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { this.stage.style.transform = ''; this.go(dx < 0 ? 1 : -1); }
-          else if (moved && dy > 90 && Math.abs(dy) > Math.abs(dx)) this.close();
-          else this.stage.style.transform = '';
+          // Rückblick: kein Blättern per Wischen; nach unten ziehen schließt weiterhin
+          if (moved && !held && dy > 90 && Math.abs(dy) > Math.abs(dx)) this.close();
+          else if (!moved && !held) this.storyTap(e.clientX);
+          start = null;
+          return;
         } else if (moved && Math.abs(dx) > Math.abs(dy)) {
           // Restweg je nach Tempo: schnelles Wischen gleitet kürzer
           this.slide(flick ? (dx < 0 ? 1 : -1) : 0, flick ? Math.max(160, Math.min(320, (this.root.clientWidth - Math.abs(dx)) / Math.max(1.2, Math.abs(v)))) : 220);
@@ -268,6 +275,7 @@ export class Viewer {
       }
       start = null;
     };
+    r.addEventListener('contextmenu', (e) => { if (this.story) e.preventDefault(); });
     r.addEventListener('pointerup', up);
     r.addEventListener('pointercancel', up);
     r.addEventListener('wheel', (e) => {
@@ -298,6 +306,7 @@ export class Viewer {
     this.story = !!mem;        // true = Rückblick, 'show' = Diashow im selben Aussehen
     this.memo = mem === true;
     this.paused = false;
+    this.ended = false;
     this.root.classList.toggle('story', this.story);
     this.root.classList.remove('spaused');
     this.sliding = 0;
@@ -327,6 +336,7 @@ export class Viewer {
   go(d) {
     const j = this.i + d;
     if (j < 0 || j >= this.list.length) return;
+    this.ended = false;
     if (!this.story && !this.playing && !this.root.hidden) { this.slide(d); return; }
     this.i = j;
     this.show();
@@ -360,14 +370,31 @@ export class Viewer {
     void this.root.offsetWidth;
     this.root.classList.add('srun');
   }
+  // Tippen: angehalten → läuft weiter; sonst nächstes Bild (ganz links: vorheriges)
+  storyTap(x) {
+    this.resetZoom();
+    if (this.paused) {
+      if (this.ended) { this.close(); return; }
+      this.pause(false, true);
+    } else if (x < this.root.clientWidth * 0.22 && this.i > 0) this.go(-1);
+    else this.storyNext();
+  }
   storyNext() {
     if (this.i < this.list.length - 1) this.go(1);
-    else this.pause(true); // am Ende stehen bleiben und die Infos zeigen
+    else { this.ended = true; this.pause(true); } // am Ende stehen bleiben und die Infos zeigen
   }
-  pause(on) {
+  // pop: kurz ein Pause-/Weiter-Zeichen in der Mitte zeigen
+  pause(on, pop) {
     if (!this.story) return;
     this.paused = on;
     this.root.classList.toggle('spaused', on);
+    if (!pop) return;
+    const el = this.root.querySelector('.spop');
+    el.innerHTML = on ? ICON.pause : ICON.play;
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+    if (on) navigator.vibrate?.(12);
   }
 
   // ---- Diashow
