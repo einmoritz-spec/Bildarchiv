@@ -578,13 +578,12 @@ body.family #viewer .vext { display: none !important; }
 
 /* Gedrückt halten / Weitertippen: kurzes Zeichen in der Mitte */
 .spop { display: none; }
-#viewer.story .spop { display: grid; place-items: center; position: absolute; z-index: 4; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px;
-  border-radius: 50%; color: #fff; background: rgba(20,20,22,.42); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  opacity: 0; pointer-events: none; }
-.spop svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.spop svg path[d^="M9 6.5"] { fill: currentColor; stroke-width: 1.6; transform: translateX(1px); }
-#viewer.story .spop.pop { animation: spop .9s cubic-bezier(.2,.8,.3,1); }
-@keyframes spop { 0% { opacity: 0; transform: scale(.55); } 22% { opacity: 1; transform: scale(1.06); } 40% { transform: scale(1); } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(1); } }
+#viewer.story .spop { display: grid; place-items: center; position: absolute; z-index: 4; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  color: #fff; opacity: 0; pointer-events: none; filter: drop-shadow(0 1px 6px rgba(0,0,0,.45)); }
+.spop svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.spop svg path[d^="M9 6.5"] { fill: currentColor; stroke-width: 1.4; transform: translateX(1px); }
+#viewer.story .spop.pop { animation: spop .6s ease-out; }
+@keyframes spop { 0% { opacity: 0; transform: scale(.85); } 25% { opacity: .7; transform: scale(1); } 60% { opacity: .7; } 100% { opacity: 0; } }
 #viewer.story .stage { transition: filter .25s; }
 #viewer.story.spaused .stage { filter: brightness(.88); }
 
