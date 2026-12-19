@@ -1256,7 +1256,7 @@ async function saveHide(devices, ids) {
   const all = withSubfolders(ids);
   if (all.size) {
     const text = indexText(all);
-    for (const d of devices) await drive.uploadIndex(text, S.indexedAt, d);
+    await drive.uploadIndex(text, S.indexedAt, devices.join(','));
   }
   await auth.api('/hides/set', { devices, ids: all.size ? ids : [], all: [...all] });
 }

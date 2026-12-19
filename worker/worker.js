@@ -416,9 +416,10 @@ async function putIndex(req, env) {
   await admin(req, env);
   const buf = await req.arrayBuffer();
   if (buf.byteLength > 24 * 1024 * 1024) throw fail(413, 'Verzeichnis zu groß');
-  // mit X-Device: gekürztes Verzeichnis für ein Gerät mit ausgeblendeten Ordnern
-  const dev = (req.headers.get('X-Device') || '').replace(/[^\w-]/g, '');
-  if (dev) { await env.IDX.put('index:' + dev, buf); return { ok: true }; }
+  // mit X-Device: gekürztes Verzeichnis für Geräte mit ausgeblendeten Ordnern –
+  // einmal hochgeladen, für alle Geräte (kommagetrennt) einer Person abgelegt
+  const devs = (req.headers.get('X-Device') || '').split(',').map((d) => d.replace(/[^\w-]/g, '')).filter(Boolean).slice(0, 20);
+  if (devs.length) { await Promise.all(devs.map((d) => env.IDX.put('index:' + d, buf))); return { ok: true }; }
   await env.IDX.put('index', buf);
   await setCfg(env, { idx_at: +req.headers.get('X-At') || Date.now() });
   return { ok: true };
