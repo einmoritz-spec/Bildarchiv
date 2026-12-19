@@ -158,7 +158,6 @@ function folderPath(id) {
 const scroller = $('#scroller');
 const grid = new Grid(scroller, {
   thumbUrl,
-  tail: () => (welcomeOn ? 130 : 0), // Platz für den Knopf „Alle Bilder ansehen“
   rowH: () => S.rowH,
   pad: () => (S.mobile ? 0 : 16),
   gap: () => (S.mobile ? 3 : 4),
@@ -323,6 +322,7 @@ function renderTitle() {
 $('#title').onclick = () => { if ($('#title').classList.contains('back')) folderUp(); };
 
 function render(keepScroll = false) {
+  renderWelcome();
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === S.tab));
   document.body.dataset.tab = S.tab;
   renderTitle();
@@ -412,16 +412,49 @@ function welcomeSections() {
   return sec;
 }
 
-function sections() {
-  if (welcomeOn) {
-    const w = welcomeSections();
-    if (w.length) {
-      $('#top').dataset.w = w.length > 1 ? `Weihnachten ${w[0].y}–${w[w.length - 1].y}` : w[0].label;
-      return w;
-    }
+// Eigene, ruhige Seite: je Jahr ein großes Bild mit der Jahreszahl, darunter kleinere –
+// ohne Kopfzeile und Leisten. Unten „Weiter“ zur normalen App.
+let welcomeBuilt = null;
+function renderWelcome() {
+  const box = $('#welcome');
+  if (!welcomeOn) { box.hidden = true; return; }
+  const w = welcomeSections();
+  if (!w.length) {
     // Verzeichnis ist da, aber ohne passende Bilder: gleich zur normalen Ansicht
     if (S.files.length) setWelcome(false);
+    box.hidden = true;
+    return;
   }
+  box.hidden = false;
+  // nur neu aufbauen, wenn sich die Auswahl wirklich geändert hat (sonst springt die Seite nach oben)
+  const sig = w.map((sec) => sec.items.map((it) => it.id).join()).join('|');
+  if (welcomeBuilt === sig) return;
+  const first = welcomeBuilt === null;
+  welcomeBuilt = sig;
+  const all = w.flatMap((sec) => sec.items);
+  const big = S.mobile ? 900 : 1400, small = S.mobile ? 480 : 700;
+  let n = 0;
+  const pic = (it, size, cls) => `<button class="wp ${cls}" data-i="${n++}"><img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${thumbUrl(it, size)}"></button>`;
+  box.querySelector('.wl').innerHTML = w.map((sec, k) => {
+    const [first, ...rest] = sec.items;
+    let h = `<div class="wy"><div class="wbig">${pic(first, big, '')}<span>${sec.y}</span></div>`;
+    // danach abwechselnd Zweier- und Dreierreihen
+    for (let i = 0, two = k % 2 === 0; i < rest.length; two = !two) {
+      const c = Math.min(two ? 2 : 3, rest.length - i);
+      h += `<div class="wr w${c}">${rest.slice(i, i + c).map((it) => pic(it, small, '')).join('')}</div>`;
+      i += c;
+    }
+    return h + '</div>';
+  }).join('');
+  box.querySelectorAll('.wp img').forEach((im) => {
+    im.onload = () => im.classList.add('ok');
+    im.onerror = () => { im.closest('.wp').classList.add('bad'); };
+  });
+  box.querySelectorAll('.wp').forEach((b) => { b.onclick = () => viewer.open(all, +b.dataset.i); });
+  if (first) box.scrollTop = 0;
+}
+
+function sections() {
   if (S.tab === 'zeit') {
     const otd = onThisDay();
     return otd ? [otd, ...S.months] : S.months;
@@ -1649,6 +1682,7 @@ async function boot() {
   document.body.classList.toggle('welcome', welcomeOn);
   $('#wgo').onclick = () => {
     setWelcome(false);
+    $('#welcome').hidden = true;
     S.scroll = {};
     render();
     scroller.scrollTop = 0;

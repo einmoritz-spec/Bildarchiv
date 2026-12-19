@@ -705,14 +705,30 @@ body.family #viewer .vext { display: none !important; }
   .sinfo .vd { font-size: 21px; margin-top: 4px; }
 }
 
-/* ---------- Begrüßung: Auswahl der Weihnachtsbilder, darunter der Knopf zu allen Bildern */
-#wgo { display: none; }
-body.welcome #top > :not(#selbar):not(#prog) { display: none !important; }
-body.welcome #top::before { content: attr(data-w); position: absolute; left: 0; right: 0; bottom: 0; height: var(--head); display: grid; place-items: center; font-size: 17px; font-weight: 650; pointer-events: none; }
-body.welcome #subbar, body.welcome #sidebar, body.welcome #sideopen, body.welcome #scrubber { display: none !important; }
-body.welcome #main { top: calc(var(--head) + env(safe-area-inset-top)); }
-body.welcome #wgo { display: block; position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: calc(22px + env(safe-area-inset-bottom));
-  background: var(--acc); color: var(--on-acc); font-size: 17px; font-weight: 600; padding: 15px 30px; border-radius: 999px; white-space: nowrap; box-shadow: 0 6px 22px rgba(0, 0, 0, .28); }
+/* ---------- Begrüßung: ruhige Seite mit den Weihnachtsbildern, unten „Weiter“ */
+#welcome { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#welcome .wl { max-width: 720px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 14px calc(120px + env(safe-area-inset-bottom)); }
+.wy { display: flex; flex-direction: column; gap: 6px; margin-bottom: 34px; }
+.wbig { position: relative; }
+.wbig .wp { aspect-ratio: 4 / 3.3; }
+.wbig span { position: absolute; left: 16px; bottom: 12px; color: #fff; font-size: 34px; font-weight: 650; letter-spacing: -.02em; line-height: 1;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, .45); pointer-events: none; }
+.wr { display: grid; gap: 6px; }
+.wr.w2 { grid-template-columns: 1fr 1fr; }
+.wr.w2 .wp { aspect-ratio: 1; }
+.wr.w3 { grid-template-columns: 1fr 1fr 1fr; }
+.wr.w3 .wp { aspect-ratio: 3 / 4; }
+.wr.w1 .wp { aspect-ratio: 16 / 10; }
+.wp { display: block; width: 100%; border-radius: 14px; overflow: hidden; background: var(--tile); }
+.wp img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; }
+.wp img.ok { opacity: 1; }
+.wp.bad { display: none; }
+.wfoot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; display: flex; justify-content: center; pointer-events: none;
+  padding: 40px 20px calc(20px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 70%); }
+#wgo { pointer-events: auto; width: 100%; max-width: 420px; background: var(--acc); color: var(--on-acc); font-size: 18px; font-weight: 650;
+  padding: 17px 0; border-radius: 999px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+#wgo:active { transform: scale(.98); }
+@media (min-width: 761px) { #welcome .wl { padding-top: 40px; } .wbig span { font-size: 44px; left: 22px; bottom: 16px; } }
 
 /* ================================================================ Gestaltung „Klar“
    Weiß mit viel Luft, Tannengrün als einzige Akzentfarbe, Leiste mit Symbol und Wort,
@@ -772,7 +788,6 @@ input, button { font-family: inherit; }
   .fc .a { font-size: 16px; }
   #toast { bottom: calc(var(--nav) + 14px + env(safe-area-inset-bottom)); }
   #install { bottom: calc(var(--nav) + 12px + env(safe-area-inset-bottom)); }
-  body.welcome #main { bottom: 0; }
 
   /* Großansicht: Zurück oben links, unten drei beschriftete Knöpfe */
   .vbar { padding-left: 6px; gap: 2px; align-items: center; padding-bottom: 34px; }
