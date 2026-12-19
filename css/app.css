@@ -806,3 +806,10 @@ input, button { font-family: inherit; }
   #viewer.idle .vact { opacity: 0; pointer-events: none; }
 }
 @media (max-width: 400px) { #tabs a { width: auto; } }
+
+/* Reihenfolge der Zeitleiste: nur unter „Fotos“. Pfeil nach unten mit wachsenden Strichen = nach unten
+   neuer (Älteste zuerst); bei „Neueste zuerst“ steht das Zeichen auf dem Kopf */
+#border { display: none; }
+body[data-tab="zeit"]:not(.welcome) #border { display: grid; }
+#border svg { transition: transform .25s ease; }
+#border:not(.asc) svg { transform: scaleY(-1); }

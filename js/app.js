@@ -31,6 +31,8 @@ const S = {
   tab: 'zeit',
   folderId: '',
   sort: localStorage.getItem('ba_sort') || 'datum',
+  // Zeitleiste: Älteste zuerst (Standard) oder Neueste zuerst
+  asc: localStorage.getItem('ba_order') !== 'neu',
   mobile: matchMedia('(max-width: 760px)').matches,
   expanded: new Set(),
   indexing: false,
@@ -326,6 +328,10 @@ function render(keepScroll = false) {
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === S.tab));
   document.body.dataset.tab = S.tab;
   renderTitle();
+  const bo = $('#border');
+  bo.classList.toggle('asc', S.asc);
+  bo.dataset.tip = S.asc ? 'Neueste zuerst' : 'Älteste zuerst';
+  bo.setAttribute('aria-label', bo.dataset.tip);
   renderSub();
   renderSidebar();
   if (!keepScroll) grid.clearSel();
@@ -454,14 +460,36 @@ function renderWelcome() {
   if (first) box.scrollTop = 0;
 }
 
+// Monate in der gewählten Reihenfolge (Bilder im Monat ebenso)
+function months() {
+  if (!S.asc) return S.months;
+  if (S.ascFor !== S.months) {
+    S.ascFor = S.months;
+    S.ascMonths = S.months.slice().reverse().map((m) => ({ ...m, items: m.items.slice().reverse() }));
+  }
+  return S.ascMonths;
+}
+const years = () => (S.asc ? S.years.slice().reverse() : S.years);
+function setOrder(asc) {
+  if (S.asc === asc) return;
+  S.asc = asc;
+  localStorage.setItem('ba_order', asc ? 'alt' : 'neu');
+  S.scroll = {};
+  render();
+  scroller.scrollTop = 0;
+  grid.render();
+  updateScrubPos();
+  toast(asc ? 'Älteste zuerst' : 'Neueste zuerst');
+}
+
 function sections() {
   if (S.tab === 'zeit') {
     const otd = onThisDay();
-    return otd ? [otd, ...S.months] : S.months;
+    return otd ? [otd, ...months()] : months();
   }
   if (S.tab === 'favoriten') {
     const set = S.favLists.find((l) => l.name === S.favView)?.ids || S.favs;
-    return S.months
+    return months()
       .map((m) => ({ ...m, items: m.items.filter((f) => set.has(f.id)) }))
       .filter((m) => m.items.length)
       .map((m) => ({ ...m, sub: pics(m.items.length) }));
@@ -484,7 +512,7 @@ function renderSub() {
   $('#here').textContent = S.tab === 'ordner' && cur ? cur.n : '';
   $('#up').style.visibility = cur?.p && S.folders.has(cur.p) ? '' : 'hidden';
   if (S.tab === 'zeit') {
-    for (const y of S.years) {
+    for (const y of years()) {
       const a = document.createElement('a');
       a.textContent = y;
       a.dataset.y = y;
@@ -524,7 +552,7 @@ function updateCount() {
 }
 
 function jumpYear(y) {
-  const m = S.months.find((m) => m.y === y);
+  const m = months().find((m) => m.y === y);
   if (m) grid.scrollToKey(m.key);
 }
 
@@ -1559,9 +1587,10 @@ document.addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowRight' ? 1 : -1;
     if (S.tab === 'zeit') {
       const k = grid.currentKey();
-      const y = k ? +k.slice(0, 4) : S.years[0];
-      const i = S.years.indexOf(y) + d;
-      if (S.years[i] != null) jumpYear(S.years[i]);
+      const ys = years();
+      const y = k ? +k.slice(0, 4) : ys[0];
+      const i = ys.indexOf(y) + d;
+      if (ys[i] != null) jumpYear(ys[i]);
     } else if (S.tab === 'ordner') setSort(S.sort === 'datum' ? 'name' : 'datum');
     e.preventDefault();
     return;
@@ -1594,6 +1623,7 @@ document.querySelectorAll('#tabs a').forEach((a) => {
   };
 });
 $('#bsearch').onclick = openSearch;
+$('#border').onclick = () => setOrder(!S.asc);
 $('.logo').onclick = (e) => { e.preventDefault(); navTo('zeit'); };
 $('#bshow').onclick = slideshow;
 $('#brefresh').onclick = () => {
