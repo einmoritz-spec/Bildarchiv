@@ -385,6 +385,12 @@ function onThisDay() {
 // der Knopf darunter führt zu allen Bildern (danach kommt die Begrüßung nie wieder)
 const WELCOME_YEARS = DEMO ? [2009, 2016] : [2001, 2008];
 const WELCOME_PER_YEAR = 6;
+// Ordner (samt Unterordnern), die hier nie auftauchen sollen: „Moni60“ von 2002 und „Advent Weihnachtsbaum“ von 2004
+const WELCOME_SKIP = [{ re: /moni[\s_.-]*60/i }, { re: /advent.*weihnachtsb(au|äu)m/i, y: 2004 }];
+function welcomeSkips(id, y) {
+  const path = folderPath(id).normalize('NFC');
+  return WELCOME_SKIP.some((r) => (!r.y || r.y === y) && r.re.test(path));
+}
 let welcomeOn = DEMO ? new URLSearchParams(location.search).has('willkommen') : localStorage.getItem('ba_welcome') === '1';
 function setWelcome(on) {
   welcomeOn = on;
@@ -398,13 +404,13 @@ function welcomeSections() {
   const add = (y, it) => { let a = by.get(y); if (!a) by.set(y, (a = [])); a.push(it); };
   // Ordner, die „Weihnachten“ heißen (Jahr laut Ordnerpfad) …
   for (const f of S.folders.values()) {
-    if (!/weihnacht/i.test(f.n) || !(f.fy >= from && f.fy <= to)) continue;
+    if (!/weihnacht/i.test(f.n) || !(f.fy >= from && f.fy <= to) || welcomeSkips(f.id, f.fy)) continue;
     for (const it of f.own) if (!it.v) add(f.fy, it);
   }
   // … und für Jahre ohne so einen Ordner die Bilder vom 24.–26. Dezember
   const named = new Set(by.keys());
   for (const it of S.byDate) {
-    if (!it.v && it.M === 11 && it.D >= 24 && it.D <= 26 && it.Y >= from && it.Y <= to && !named.has(it.Y)) add(it.Y, it);
+    if (!it.v && it.M === 11 && it.D >= 24 && it.D <= 26 && it.Y >= from && it.Y <= to && !named.has(it.Y) && !welcomeSkips(it.p, it.Y)) add(it.Y, it);
   }
   const sec = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([y, all]) => {
     all.sort((a, b) => a.t - b.t);
