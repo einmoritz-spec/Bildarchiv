@@ -1,0 +1,10 @@
+
+/* ---------- Ergänzungen nur für alte Geräte */
+#scroller, #sres, #chlist, #sidebar, .gs, .fbody { -webkit-overflow-scrolling: touch; }
+#viewer { touch-action: manipulation; }
+.fc .fi, .wp { position: relative; }
+.fc .fi img, .wp img { position: absolute; left: 0; top: 0; }
+#gift { margin-bottom: 44px; }
+.tr > .tg { margin-right: -2px; }
+#top > .tools:not(:last-child) { margin-right: 0; }
+#scroller:focus { outline: none; }

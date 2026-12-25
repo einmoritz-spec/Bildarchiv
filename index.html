@@ -11,6 +11,13 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="css/app.css">
+<script>
+// Alte Geräte (z. B. iPad mit iOS 12) verstehen js/app.js nicht und bekommen die umgebaute Fassung aus alt/
+(function () {
+  if (!(window.CSS && CSS.supports('aspect-ratio', '1'))) document.write('<link rel="stylesheet" href="css/alt.css">');
+  try { new Function('a', 'a ??= a?.b'); } catch (e) { document.write('<script defer src="js/alt.js"><\/script>'); }
+})();
+</script>
 </head>
 <body data-tab="zeit">
 
